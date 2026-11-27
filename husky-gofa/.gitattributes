@@ -1,0 +1,2 @@
+# Linux entrypoints copied into the simulator image.
+/bin/* text eol=lf
