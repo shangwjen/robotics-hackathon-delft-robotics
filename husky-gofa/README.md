@@ -14,8 +14,8 @@ docker compose up --build -d          # first build: about 10 minutes
 Open <http://localhost:6080/vnc.html> and click *Connect*. Gazebo starts first. About two minutes
 later, RViz opens with MoveIt's *MotionPlanning* panel. Pick a goal state for `arm_0` and press
 *Plan & Execute*. Progress: `docker logs -f husky-gofa`; details in `/tmp/*.log` in the container.
-The virtual desktop uses display `:99`; if that display is already in use, choose another with
-`SIM_DISPLAY=:100 docker compose up --build -d`.
+The virtual desktop uses display `:100`; if that display is already in use, choose another with
+`SIM_DISPLAY=:101 docker compose up --build -d`.
 Its resolution defaults to `1920x1080`; set `SIM_SCREEN` to another `WIDTHxHEIGHTxDEPTH` value if
 needed. If the larger desktop does not fit in your browser, select *Local Scaling* in noVNC's
 *Settings*.

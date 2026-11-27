@@ -15,7 +15,7 @@ services:
     environment:
       - NOVNC_PORT=6080
       - VNC_PORT=5900
-      - SIM_DISPLAY=${SIM_DISPLAY:-:99}
+      - SIM_DISPLAY=${SIM_DISPLAY:-:100}
       - SIM_SCREEN=${SIM_SCREEN:-1920x1080x24}
     volumes:
       - ./examples:/root/examples
