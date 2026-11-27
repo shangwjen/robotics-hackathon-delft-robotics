@@ -10,6 +10,14 @@ RViz is a visualizer, not a physics simulator. MoveIt collision objects can show
 bricks in RViz and plan around them, but they do not have gravity or contact dynamics. Gazebo
 must model those if the bricks are to be physically picked up.
 
+## Implementation status
+
+`pick_and_place/scene.py` defines provisional geometry for a 1.5 x 1 x 1 m table and a
+0.20 x 0.10 x 0.08 m brick. The scene manager spawns them in Gazebo and synchronizes their
+poses and geometry into MoveIt; see the README for startup and reset. Their positions have not
+yet been checked for robot clearance or reachability. Simulated grasping and the pick-and-place
+example remain to be implemented.
+
 ## Starting point
 
 - `bin/start-sim` starts Gazebo, MoveIt and RViz in namespace `/a200_0000`.

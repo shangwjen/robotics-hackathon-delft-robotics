@@ -39,8 +39,40 @@ active arm_0_joint_trajectory_controller || ros2 run controller_manager spawner 
   >> /tmp/controllers.log 2>&1
 
 ros2 launch /opt/kit/launch/moveit.launch.py setup_path:="$SETUP" namespace:=$NS > /tmp/moveit.log 2>&1 &
-sleep 5
+MOVEIT=$!
+ros2 run ros_gz_bridge parameter_bridge \
+  '/world/warehouse/pose/info@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V' \
+  '/world/warehouse/stats@ros_gz_interfaces/msg/WorldStatistics[ignition.msgs.WorldStatistics' \
+  '/world/warehouse/create@ros_gz_interfaces/srv/SpawnEntity' \
+  '/world/warehouse/remove@ros_gz_interfaces/srv/DeleteEntity' \
+  > /tmp/scene-bridge.log 2>&1 &
+BRIDGE=$!
+python3 /opt/kit/pick_and_place/scene_manager.py > /tmp/scene.log 2>&1 &
+SCENE=$!
+
+cleanup() {
+  for pid in "$SCENE" "$BRIDGE" "$MOVEIT" "$GZ"; do
+    kill "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT
+
+echo "waiting for the Gazebo and MoveIt scene"
+until grep -q "pick-and-place scene synchronized" /tmp/scene.log; do
+  for pid in "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE"; do
+    kill -0 "$pid" 2>/dev/null || {
+      echo "simulation or scene startup failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log and /tmp/scene-bridge.log"
+      exit 1
+    }
+  done
+  sleep 2
+done
 ros2 launch clearpath_viz view_moveit.launch.py namespace:=$NS use_sim_time:=True > /tmp/rviz.log 2>&1 &
 
 echo "simulation up: http://localhost:${NOVNC_PORT:-6080}/vnc.html"
-wait $GZ
+if wait -n "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE"; then
+  echo "simulation or scene process exited; stopping"
+else
+  echo "simulation or scene process failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log and /tmp/scene-bridge.log"
+  exit 1
+fi

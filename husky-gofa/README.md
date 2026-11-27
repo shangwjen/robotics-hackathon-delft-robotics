@@ -22,6 +22,27 @@ needed. If the larger desktop does not fit in your browser, select *Local Scalin
 
 Stop with `docker compose down`.
 
+## Table and brick
+
+The simulation starts with a 1.5 x 1 x 1 m table and a 0.20 x 0.10 x 0.08 m dynamic brick
+beside the Husky. They appear in Gazebo and in RViz's MotionPlanning planning scene. Their
+positions are provisional: arm reachability and clearance in the warehouse have not been
+verified. The table stays fixed in Gazebo's world; a scene manager uses Gazebo poses to update
+the MoveIt objects as the robot or brick moves. Updates are periodic, not instantaneous: stop
+the base before planning arm motions.
+
+To reset the table and brick, with Gazebo unpaused, the robot stationary and no arm motion in
+progress:
+
+```bash
+docker exec husky-gofa bash -lc 'source /opt/ros/humble/setup.bash; ros2 service call /a200_0000/reset_pick_place_scene std_srvs/srv/Trigger "{}"'
+```
+
+Check `/tmp/scene.log` and `/tmp/scene-bridge.log` inside the container for scene errors. If
+the scene manager or bridge exits, the simulator shuts down rather than continuing to plan
+with stale collision objects. Do not manually attach the brick in MoveIt: grasping and attached
+object synchronization are not implemented yet.
+
 ## Use it from ROS 2
 
 Inside the container:
@@ -62,6 +83,7 @@ and `reach_front`.
 | `config/arm_controller.yaml` | The arm's joint trajectory controller |
 | `config/moveit.yaml`, `launch/moveit.launch.py` | MoveIt for the arm, with the joint limits from ROS-Industrial's package |
 | `bin/start-sim` | Starts Gazebo, the controllers, MoveIt and RViz |
+| `pick_and_place/scene.py`, `pick_and_place/scene_manager.py` | Shared scene geometry, Gazebo spawning and MoveIt synchronization |
 | `examples/drive_and_reach.py` | A plain ROS 2 example: drive, then send the arm a trajectory |
 
 ## Notes
