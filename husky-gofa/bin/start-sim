@@ -6,7 +6,7 @@ set -e
 source /opt/ros/humble/setup.bash
 NS=a200_0000
 SETUP=/root/clearpath
-export DISPLAY="${SIM_DISPLAY:-:99}"
+export DISPLAY="${SIM_DISPLAY:-:100}"
 
 # Clearpath writes its generated files next to robot.yaml, so it lives in a writable folder.
 mkdir -p "$SETUP"
