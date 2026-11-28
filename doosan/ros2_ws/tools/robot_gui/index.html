@@ -297,8 +297,12 @@ function showState() {
   $('moving').textContent = s.jogging ? `Jogging ${s.jogging}` : (s.data_age !== null && s.data_age > 3 ? `No position data for ${s.data_age} s` : '');
   ['btnMove','vacOn','vacOff','btnServo','btnOvr','btnUseCurrent','btnSave'].forEach(id => $(id).disabled = !s.connected);
   document.querySelectorAll('#jog button').forEach(b => b.disabled = !s.connected);
-  $('btnConnect').disabled = s.connecting || s.connected;
+  // Connected to the other target than the one ticked: Connect switches (stops the running driver first).
+  const b = $('btnConnect'), sel = target(), sw = s.connected && s.target && s.target !== sel;
+  b.textContent = sw ? (sel === 'real' ? 'Switch to real robot' : 'Switch to simulator') : 'Connect';
+  b.disabled = s.connecting || (s.connected && !sw);
 }
+document.querySelectorAll('input[name=target]').forEach(r => r.onchange = showState);
 
 // ---------- current position ----------
 (function () {
@@ -396,7 +400,8 @@ showSaved();
 // ---------- buttons ----------
 $('btnTest').onclick = () => post('test', {target:target(), host:$('host').value});
 $('btnConnect').onclick = () => {
-  if (target() === 'real' && !confirm('Connect to the REAL robot at ' + $('host').value + '?\n\nMake sure the area around the robot is clear and the emergency stop is within reach.')) return;
+  const sw = state.connected && state.target && state.target !== target() ? '\n\nThis first stops the simulator driver (and any move).' : '';
+  if (target() === 'real' && !confirm('Connect to the REAL robot at ' + $('host').value + '?' + sw + '\n\nMake sure the area around the robot is clear and the emergency stop is within reach.')) return;
   post('connect', {target:target(), host:$('host').value, rviz:$('rviz').checked});
 };
 $('btnDisconnect').onclick = () => post('disconnect');

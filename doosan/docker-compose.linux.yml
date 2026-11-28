@@ -1,8 +1,18 @@
-# Used automatically by ./run.sh real / gui on a Linux laptop (not on the Mac).
+# Used automatically by ./run.sh on a Linux laptop (every command, not on the Mac).
 # The container shares the laptop's network, so the robot controller sees the
 # laptop's own 192.168.137.x address. Docker Desktop on the Mac can't do this,
 # which is why the login there fails with "Client T/P authentication failed".
+# The simulator still works on this network: the emulator's port 12345 is
+# published on the laptop's 127.0.0.1, so the driver reaches it there
+# (EMULATOR_HOST) instead of by the container name "emulator". That way one
+# `./run.sh gui` can switch between the simulator and the real robot.
 services:
   ros:
     network_mode: host
     ports: !reset []
+    environment:
+      - EMULATOR_HOST=127.0.0.1
+  emulator:
+    # Doosan's own virtual-mode launch only maps this port too.
+    ports:
+      - "127.0.0.1:12345:12345"

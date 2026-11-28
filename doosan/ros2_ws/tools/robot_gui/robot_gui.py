@@ -50,6 +50,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROS_ENV = ('source /opt/ros/jazzy/setup.bash; source /opt/dsr_ws/install/setup.bash; '
            '[ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash; ')
 
+# Where the simulator's virtual controller is reached: the "emulator" container by name on
+# Docker's network (Mac), or 127.0.0.1 when the container shares the laptop's network (Linux).
+EMU = os.environ.get('EMULATOR_HOST', 'emulator')
+# Everything a driver launch starts (same list as ./run.sh brick), so switching leaves nothing behind.
+DRIVER_NODES = 'ros2_control_node|mujoco_bridge|robot_state_publisher|rviz2|spawner|io_suction_bridge|brick_pick_drop'
+
 ROBOT_STATES = {0: 'INITIALIZING', 1: 'STANDBY', 2: 'MOVING', 3: 'SAFE_OFF', 4: 'TEACHING',
                 5: 'SAFE_STOP', 6: 'EMERGENCY_STOP', 7: 'HOMING', 8: 'RECOVERY',
                 9: 'SAFE_STOP2', 10: 'SAFE_OFF2', 15: 'NOT_READY'}
@@ -371,8 +377,8 @@ class Robot(Node):
             m = re.search(r'host:=(\S+)', c)
             if m:
                 host = m.group(1)
-        is_real = any('mode:=real' in c for c in cmds) and not (host == 'emulator')
-        if cmds and not is_real and all('host:=emulator' in c for c in cmds):
+        is_real = any('mode:=real' in c for c in cmds) and not (host in ('emulator', EMU))
+        if cmds and not is_real and all(f'host:={EMU}' in c or 'host:=emulator' in c for c in cmds):
             self.st['target'] = 'sim'
             self.st['target_detail'] = 'the SIMULATOR (Doosan virtual controller)'
         elif host:
@@ -428,7 +434,7 @@ class Robot(Node):
             return 'failed', f'cannot reach {addr}:{port}: {e}'
 
     def test_connection(self, target, host):
-        host = 'emulator' if target == 'sim' else host
+        host = EMU if target == 'sim' else host
         label = f'Test connection ({"simulator" if target == "sim" else "real robot " + host})'
         self.log('CMD', f'> {label}', 'cmd')
         if self.driver_ready():
@@ -464,16 +470,38 @@ class Robot(Node):
             self.connecting = False
 
     def _connect(self, target, host, rviz):
-        host = 'emulator' if target == 'sim' else host
+        host = EMU if target == 'sim' else host
         label = 'simulator' if target == 'sim' else f'real robot at {host}'
         self.log('CMD', f'> Connect to {label}', 'cmd')
         a = self.act_begin(f'Connect to {label}', self.args.probe_timeout)
         if self.driver_ready():
             self.detect_target()
-            self.log('OK', f'A driver is already running (connected to {self.st["target_detail"]}); '
-                           'the panel is attached to it.')
-            self.act_set(a, 'ok', 'attached to the running driver')
-            return
+            if self.st['target'] == target:
+                self.log('OK', f'A driver is already running (connected to {self.st["target_detail"]}); '
+                               'the panel is attached to it.')
+                self.act_set(a, 'ok', 'attached to the running driver')
+                return
+            new = 'the SIMULATOR' if target == 'sim' else f'the REAL ROBOT at {host}'
+            self.log('WARN', f'Switching from {self.st["target_detail"]} to {new}: stopping the running driver.')
+            self.act_set(a, 'waiting', 'stopping the running driver', timeout=15)
+            self.stop_jog('switching target')
+            m, self.move_act = self.move_act, None
+            if m is not None:
+                self.act_set(m, 'stopped', 'switching target')
+                self.call(MoveStop, 'motion/move_stop', 3.0, stop_mode=QUICK_STOP)
+            self.stop_driver()
+            self.kill_all_drivers()
+            t0 = time.time()
+            while self.driver_ready() and time.time() - t0 < 10:
+                time.sleep(0.5)
+            if self.driver_ready():
+                self.log('ERROR', 'The running driver did not stop within 10 s; not switching. '
+                                  'Stop it in its terminal (Ctrl+C) or with ./run.sh stop, then press Connect again.')
+                self.act_set(a, 'failed', 'running driver did not stop')
+                return
+            self.st.update(connected=False, state=None, mode=None, posx=None, joints=None, last_data=0.0)
+            self.log('OK', 'Previous driver stopped.')
+            self.act_set(a, 'waiting', 'checking the controller', timeout=self.args.probe_timeout)
         status, detail = self.probe(host, self.args.port)
         if status == 'failed' and 'refused' in detail and target == 'real':
             # Some controllers turn away a bare test connection but accept the driver's own
@@ -487,11 +515,17 @@ class Robot(Node):
                                  '(or ./run.sh sim), then press Connect again.')
             return
         mode = 'virtual' if target == 'sim' else 'real'
-        launch = (f'ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:={mode} host:={host} '
-                  f'port:={self.args.port} model:=m1013 gui:={"true" if rviz else "false"}')
-        if target == 'sim':
-            self.log('INFO', 'Tip: for the MuJoCo physics view, start ./run.sh brick instead; the panel '
-                             'then attaches to it.')
+        gui = 'true' if rviz else 'false'
+        if target == 'sim' and os.path.isdir('/ros2_ws/install/m1013_brick'):
+            # The brick scene: MuJoCo view with the suction tool (same as ./run.sh brick, without
+            # its rebuild and emulator restart).
+            launch = f'ros2 launch m1013_brick sim.launch.py host:={host} port:={self.args.port} gui:={gui}'
+        else:
+            launch = (f'ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:={mode} host:={host} '
+                      f'port:={self.args.port} model:=m1013 gui:={gui}')
+            if target == 'sim':
+                self.log('INFO', 'Tip: for the MuJoCo physics view, run ./run.sh brick once (it builds the '
+                                 'brick scene); the panel then attaches to it or starts it itself.')
         self.stop_driver()
         self.kill_stray_drivers()
         self.log('INFO', f'Starting the Doosan driver: {launch}')
@@ -578,6 +612,15 @@ class Robot(Node):
             self.log('INFO', 'Stopped a leftover driver from an earlier attempt.')
             time.sleep(3)
             subprocess.run(['pkill', '-KILL', '-f', 'ros2_control_node|dsr_bringup2_rviz'], capture_output=True)
+
+    def kill_all_drivers(self):
+        """Stop every driver launch and its nodes in this container, including ones started
+        outside the panel (./run.sh sim / brick / real), like ./run.sh brick does."""
+        for pattern in ('ros2 launch', DRIVER_NODES):
+            subprocess.run(['pkill', '-INT', '-f', pattern], capture_output=True)
+        time.sleep(3)
+        for pattern in ('ros2 launch', DRIVER_NODES):
+            subprocess.run(['pkill', '-KILL', '-f', pattern], capture_output=True)
 
     def stop_driver(self):
         p = self.driver

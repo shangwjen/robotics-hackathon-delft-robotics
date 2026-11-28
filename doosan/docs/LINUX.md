@@ -81,7 +81,7 @@ Safety first:
 ```bash
 ./run.sh real 192.168.137.100
 ```
-The first time, Docker recreates the container in host-network mode. That is automatic, and comes from `docker-compose.linux.yml`.
+The first time, Docker recreates the container in host-network mode. That is automatic, and comes from `docker-compose.linux.yml` (every `./run.sh` command on Linux uses it, so this happens only once).
 
 ✅ **It worked** if, after about 10 s:
 - no `Connecting failure.. retry` lines keep repeating;
@@ -98,6 +98,8 @@ Press **Ctrl+C** to stop the driver before going on.
 ./run.sh gui 192.168.137.100
 ```
 Open **http://localhost:8080** in the browser. It opens by itself if `xdg-open` works.
+
+`./run.sh gui` also starts the emulator, so the panel can drive both the simulator and the real robot. Switch with the **Simulator / Real robot** choice in the panel: when it differs from what's connected, the button reads **Switch to real robot** (or **Switch to simulator**). Pressing it stops any jog or move, stops the running driver and connects to the other one, with no restart of `./run.sh gui`. Switching to the real robot still asks for confirmation.
 
 Then follow **Part B, steps 3 to 9** in [M1013-control-panel.md](M1013-control-panel.md):
 
@@ -117,11 +119,12 @@ Then follow **Part B, steps 3 to 9** in [M1013-control-panel.md](M1013-control-p
 | | Mac (Docker Desktop) | Linux laptop |
 |---|---|---|
 | Container network | NAT, so the controller sees `172.18.x.x` and rejects the login | **Host network**: the controller sees `192.168.137.51` |
-| Extra file used | none | `docker-compose.linux.yml`, picked up automatically by `./run.sh real` and `./run.sh gui` |
+| Extra file used | none | `docker-compose.linux.yml`, picked up automatically by every `./run.sh` command |
 | Panel address | http://localhost:8080 | http://localhost:8080 (only on this laptop) |
-| Simulator | `./run.sh sim` / `brick` | Works on Intel/AMD laptops. The emulator is Intel-only. |
+| Simulator | `./run.sh sim` / `brick` | Works on Intel/AMD laptops. The emulator is Intel-only. Reached at `127.0.0.1:12345` |
+| Sim ↔ real | Real robot not reachable | Switch in the panel, no restart |
 
-The simulator commands (`sim`, `brick`, `pick`, and `gui` **without an IP**) still use the normal Docker network. So for the simulator, start the panel with plain `./run.sh gui`. With an IP (`./run.sh gui 192.168.137.100`) it switches to the real-robot network and can't see the emulator. Switching between sim and real recreates the container once, and that's expected.
+On Linux there is **one network for both**: the `ros` container always uses the host network, and the emulator's port 12345 is published on the laptop's `127.0.0.1`, so the driver reaches the simulator there. `./run.sh gui` (with or without an IP) works for both targets; switch in the panel. `./run.sh brick` is still optional: run it when you want the full brick scene with a clean emulator restart (the panel also starts the brick scene itself when you connect to the simulator, once `./run.sh brick` has built it).
 
 ## Troubleshooting
 

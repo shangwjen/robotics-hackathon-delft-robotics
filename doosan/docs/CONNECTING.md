@@ -52,7 +52,16 @@ The panel never talks to the robot directly. It only talks to the driver, and th
 
 If the driver is not up within **60 s**, the panel shows TIMEOUT and **stops the driver**. Failed logins that keep retrying can make the controller refuse connections for a while.
 
-If a driver is already running (`./run.sh real` or `./run.sh brick`), Connect doesn't start a new one. The panel attaches to the running driver instead.
+If a driver is already running (`./run.sh real` or `./run.sh brick`) for the target you picked, Connect doesn't start a new one. The panel attaches to the running driver instead.
+
+| Running driver | You picked | Connect button | What happens |
+|---|---|---|---|
+| none | either | **Connect** | Steps 1 to 6 above |
+| same target | same | greyed out | Already connected |
+| simulator | Real robot | **Switch to real robot** (asks for confirmation) | Stops any jog or move, stops every driver launch and its nodes in the container (also ones started by `./run.sh brick`), waits until its services are gone (max 10 s), then steps 1 to 6 for the real robot |
+| real robot | Simulator | **Switch to simulator** | The same, then starts the brick scene (`m1013_brick sim.launch.py`, MuJoCo view) if it is built, otherwise Doosan's virtual-mode driver |
+
+The simulator is reached at `emulator:12345` on the Mac and at `127.0.0.1:12345` on Linux (`EMULATOR_HOST`).
 
 ---
 
@@ -102,7 +111,7 @@ Docker Desktop on a Mac runs containers behind its own NAT. The driver inside se
 
 We tried faking the address with a small library (`ros2_ws/tools/drfl_ip_shim/`). The login was still rejected, because the NAT also changes the port.
 
-On a **Linux laptop**, `./run.sh real` and `./run.sh gui` use `docker-compose.linux.yml` (`network_mode: host`). The container then uses the laptop's network directly, so the address in the login packet is correct.
+On a **Linux laptop**, every `./run.sh` command uses `docker-compose.linux.yml` (`network_mode: host`). The container then uses the laptop's network directly, so the address in the login packet is correct.
 
 On Linux the panel only listens on `127.0.0.1:8080`, so other machines on the robot network can't open it.
 

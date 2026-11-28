@@ -66,7 +66,7 @@ A browser panel for watching and driving the robot by hand, for the simulator an
 ./run.sh gui 192.168.137.100    # same, with your real controller's IP filled in
 ```
 
-1. Pick **Simulator** or **Real robot** (and the IP), press **Test connection**, then **Connect**. Connect starts the Doosan driver; if one is already running (`./run.sh brick`, `./run.sh real`), the panel attaches to it instead.
+1. Pick **Simulator** or **Real robot** (and the IP), press **Test connection**, then **Connect**. Connect starts the Doosan driver; if one is already running (`./run.sh brick`, `./run.sh real`), the panel attaches to it instead. To change target, pick the other one: the button becomes **Switch to real robot** / **Switch to simulator** and swaps the driver without restarting the panel (on Linux; the Mac can't reach the real robot).
 2. **Servo on / reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 12.
 3. **STOP** (or the Esc key) sends a quick stop. It does not replace the emergency stop.
 

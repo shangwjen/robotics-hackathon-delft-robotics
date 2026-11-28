@@ -8,7 +8,7 @@
 #   ./run.sh status         plain-language status: is it running, joint angles, gripper
 #   ./run.sh watch          the same, refreshing every second (Ctrl+C to quit)
 #   ./run.sh real <IP>      connect to the real robot (default 192.168.137.100)
-#   ./run.sh gui [IP]       control panel with live log at http://localhost:8080 (sim or real robot)
+#   ./run.sh gui [IP]       control panel at http://localhost:8080 (switch sim / real robot in it)
 #   ./run.sh shell          open a terminal inside the container
 #   ./run.sh stop           stop everything
 set -e
@@ -17,12 +17,14 @@ cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin"
 
 ROS_ENV='source /opt/ros/jazzy/setup.bash; source /opt/dsr_ws/install/setup.bash; [ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash'
-# On a Linux laptop, real-robot commands share the laptop's network (see docker-compose.linux.yml).
+# On a Linux laptop the ros container always shares the laptop's network (see
+# docker-compose.linux.yml), for every command, so it never flips networks; the simulator is
+# then reached at 127.0.0.1. On the Mac it stays on Docker's network ("emulator" by name).
 GUI_BIND=0.0.0.0
-# `./run.sh gui` with no IP is for the simulator, so it keeps the normal network (it must reach
-# the "emulator" container and must not restart a running ./run.sh brick).
-if [ "$(uname)" = Linux ] && { [ "$1" = real ] || { [ "$1" = gui ] && [ -n "$2" ]; }; }; then
+EMU=emulator
+if [ "$(uname)" = Linux ]; then
   export COMPOSE_FILE=docker-compose.yml:docker-compose.linux.yml
+  EMU=127.0.0.1
   GUI_BIND=127.0.0.1   # host network: keep the panel private to this laptop
 fi
 browse() { if command -v xdg-open >/dev/null; then xdg-open "$1" >/dev/null 2>&1; elif [ "$(uname)" = Darwin ]; then open "$1"; fi; }
@@ -41,16 +43,16 @@ case "${1:-}" in
     docker compose --profile sim up -d
     echo "Waiting for the virtual controller to start..."
     for i in $(seq 1 90); do
-      docker compose exec ros bash -c 'timeout 1 bash -c "</dev/tcp/emulator/12345"' 2>/dev/null && break
+      docker compose exec ros bash -c "timeout 1 bash -c '</dev/tcp/$EMU/12345'" 2>/dev/null && break
       sleep 1
     done
     sleep 5
     open_desktop
-    # The emulator runs in its own container (host:=emulator). mode:=virtual is required:
-    # with mode:=real the emulator plans motions but its actual joints never move.
+    # The emulator runs in its own container (host:=$EMU: "emulator" on the Mac, 127.0.0.1 on
+    # Linux). mode:=virtual is required: with mode:=real the emulator plans motions but its actual joints never move.
     # (The "docker: command not found" lines from run_emulator at startup are harmless.)
     in_ros ros2 launch dsr_bringup2 dsr_bringup2_mujoco.launch.py \
-      mode:=virtual host:=emulator port:=12345 model:=m1013 \
+      mode:=virtual host:=$EMU port:=12345 model:=m1013 \
       gripper:=2f85 scene_path:=demo/slope_demo_scene.xml "${@:2}"
     ;;
   demo)
@@ -66,13 +68,13 @@ case "${1:-}" in
     docker compose restart emulator
     echo "Waiting for the virtual controller to start..."
     for i in $(seq 1 90); do
-      docker compose exec ros bash -c 'timeout 1 bash -c "</dev/tcp/emulator/12345"' 2>/dev/null && break
+      docker compose exec ros bash -c "timeout 1 bash -c '</dev/tcp/$EMU/12345'" 2>/dev/null && break
       sleep 1
     done
     sleep 5
     in_ros "cd /ros2_ws && colcon build --symlink-install --packages-select m1013_brick"
     open_desktop
-    in_ros "source /ros2_ws/install/setup.bash && ros2 launch m1013_brick sim.launch.py host:=emulator ${*:2}"
+    in_ros "source /ros2_ws/install/setup.bash && ros2 launch m1013_brick sim.launch.py host:=$EMU ${*:2}"
     ;;
   pick)
     in_ros "source /ros2_ws/install/setup.bash && ros2 run m1013_brick brick_pick_drop.py --ros-args --params-file /ros2_ws/install/m1013_brick/share/m1013_brick/config/brick_task.yaml"
@@ -107,7 +109,8 @@ case "${1:-}" in
        && ! docker compose port ros 8080 >/dev/null 2>&1; then
       echo "Adding port 8080 to the ros container (it restarts once; restart the simulator afterwards if it was running)."
     fi
-    docker compose up -d ros
+    # Start the emulator too, so the panel can switch between simulator and real robot.
+    docker compose --profile sim up -d
     echo "Control panel: http://localhost:8080   (Ctrl+C here to quit; logs go to ros2_ws/gui_logs/)"
     (sleep 3; browse "http://localhost:8080") &
     in_ros python3 /ros2_ws/tools/robot_gui/robot_gui.py --bind "$GUI_BIND" --host "$HOST" "${@:3}"
