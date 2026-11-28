@@ -2,7 +2,7 @@
 
     python3 -m wba.server --mode sim                 # simulated O3R222, no hardware
     python3 -m wba.server --mode replay --replay data/samples
-    python3 -m wba.server --mode live --ip 192.168.0.69 --port port2
+    python3 -m wba.server --mode live --ip 169.254.139.12 --port port4
 
 This app NEVER sends a robot command. It shows a proposed correction only.
 """
@@ -66,6 +66,7 @@ class App:
 
     def __init__(self, settings, mode='sim', replay=None, ip=None, port=None):
         self.s = settings
+        self.wrist_camera = (ip or settings['camera']['ip'], port or settings['camera']['port'])
         self.lock = threading.RLock()
         self.source = None
         self.captures = {}
@@ -129,6 +130,8 @@ class App:
     # ---------------------------------------------------------------- captures
     def capture(self):
         with self.lock:
+            if self.source.kind == 'live' and self.source.port_type == '2D':
+                raise LookupError('The selected port provides a 2D preview. Switch to a 3D port to capture.')
             f = self.source.latest()
             if f is None:
                 raise LookupError('no frame from the source yet: ' + (self.source.status().get('error') or 'waiting'))
@@ -232,6 +235,12 @@ class App:
                        'info': {'file': '(simulator)', 'example': True, 'posx': [0, 0, 150.0, 0, 0, 0],
                                 'note': 'simulated frames only'}}
         try:
+            if f.source == 'live' and (f.meta.get('ip'), f.meta.get('port')) != self.wrist_camera:
+                wrist_ip, wrist_port = self.wrist_camera
+                raise align.Refused([
+                    f'This capture came from a different VPU or port than the configured wrist camera '
+                    f'({wrist_ip} {wrist_port}). Use the calibrated wrist head for a correction.'
+                ])
             corr = align.correction(cand, calib, tcp, cap.flange_posx, self.s, meta)
             refused = None
         except align.Refused as e:
@@ -324,9 +333,14 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'GET' and p == ['status']:
                 return self._send(200, a.status())
             if method == 'GET' and p == ['live.png']:
-                f = a.source.latest()
+                with a.lock:
+                    source = a.source
+                    jpeg = source.latest_jpeg()
+                    f = source.latest() if jpeg is None else None
+                if jpeg is not None:
+                    return self._send(200, jpeg, 'image/jpeg')
                 if f is None:
-                    return self._send(503, {'error': a.source.status().get('error') or 'no frame yet'})
+                    return self._send(503, {'error': source.status().get('error') or 'no frame yet'})
                 return self._send(200, frame_png(f, q.get('view', 'amplitude')), 'image/png')
             if method == 'POST' and p == ['source']:
                 b = self._body()
@@ -395,7 +409,7 @@ def main(argv=None):
     ap.add_argument('--mode', choices=['live', 'replay', 'sim'], default='sim')
     ap.add_argument('--replay', help='.npz file or folder (replay mode)', default='data/samples')
     ap.add_argument('--ip', help='VPU IP (default from settings / $IFM3D_IP)')
-    ap.add_argument('--port', help='VPU port of the O3R222 head, e.g. port2')
+    ap.add_argument('--port', help='VPU port of the wrist depth stream, e.g. port4')
     ap.add_argument('--settings', help='settings.json path')
     ap.add_argument('--bind', help='address to listen on (default 127.0.0.1: this computer only)')
     ap.add_argument('--http-port', type=int)

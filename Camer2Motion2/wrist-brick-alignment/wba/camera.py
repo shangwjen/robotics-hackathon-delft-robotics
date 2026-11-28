@@ -122,6 +122,7 @@ def load_npz(path):
 # ----------------------------------------------------------------------------------- sources
 class Source:
     kind = 'none'
+    capture_supported = True
 
     def status(self):
         return {'kind': self.kind, 'label': SOURCE_LABELS.get(self.kind, self.kind), 'connected': False}
@@ -129,29 +130,41 @@ class Source:
     def latest(self):
         raise NotImplementedError
 
+    def latest_jpeg(self):
+        return None
+
     def close(self):
         pass
 
 
 class O3RSource(Source):
-    """Live O3R222 through the VPU. A single FrameGrabber runs in the background and keeps the
-    newest frame; the live view and Capture both use it."""
+    """One selected VPU stream. 3D frames can be captured, and 2D JPEGs are for preview."""
     kind = 'live'
-    BUFFERS = ('XYZ', 'NORM_AMPLITUDE_IMAGE', 'CONFIDENCE_IMAGE')
+    MAX_FRAME_AGE_S = 2.0
+    BUFFERS_3D = ('XYZ', 'RADIAL_DISTANCE_IMAGE', 'NORM_AMPLITUDE_IMAGE', 'CONFIDENCE_IMAGE')
 
-    def __init__(self, ip, port='port2', model='O3R222', timeout_ms=3000, frame_info=None):
+    def __init__(self, ip, port='port4', model='O3R222', timeout_ms=3000, frame_info=None):
         self.ip, self.port, self.model, self.timeout_ms = ip, port, model, timeout_ms
         self.frame_info = frame_info or {}
         self._lock = threading.Lock()
         self._frame = None
+        self._jpeg = None
         self._count = 0
         self._t_last = 0.0
+        self._started_at = time.monotonic()
         self._error = ''
         self._state = ''
         self._extrinsic = None
         self._fg = None
         self._fps = 0.0
+        self.port_type = None
+        self.pcic_port = None
+        self.ports = []
         self._start()
+
+    @property
+    def capture_supported(self):
+        return self.port_type == '3D'
 
     def _start(self):
         try:
@@ -163,58 +176,103 @@ class O3RSource(Source):
         try:
             dev = O3R(self.ip)
             self._bid = buffer_id
+            self.ports = [
+                {'port': p.port, 'kind': p.type, 'pcic_port': p.pcic_port}
+                for p in dev.ports()
+            ]
+            selected = next((p for p in self.ports if p['port'] == self.port), None)
+            if selected is None:
+                available = ', '.join(f"{p['port']} ({p['kind']})" for p in self.ports) or 'none'
+                raise ValueError(f'port is absent from the VPU inventory. Available ports: {available}')
+            self.port_type, self.pcic_port = selected['kind'], selected['pcic_port']
+            if self.port_type not in ('2D', '3D'):
+                raise ValueError(f'{self.port} reports {self.port_type}; choose a 2D or 3D camera port')
             try:
                 cfg = dev.get([f'/ports/{self.port}'])
                 p = cfg.get('ports', {}).get(self.port, {})
                 self._state = p.get('state', '')
                 self._extrinsic = p.get('processing', {}).get('extrinsicHeadToUser')
-                self._head_type = p.get('info', {}).get('features', {}).get('type', '')
             except Exception as e:  # noqa: BLE001
                 self._state = f'unknown ({e})'
-            pcic = dev.port(self.port).pcic_port
-            self._fg = FrameGrabber(dev, pcic_port=pcic)
+            self._fg = FrameGrabber(dev, pcic_port=self.pcic_port)
             self._fg.on_new_frame(self._on_frame)
-            self._fg.on_error(lambda err: setattr(self, '_error', f'frame grabber error: {err}')) \
-                if hasattr(self._fg, 'on_error') else None
-            self._fg.start([getattr(buffer_id, b) for b in self.BUFFERS])
+            if hasattr(self._fg, 'on_error'):
+                self._fg.on_error(self._on_error)
+            buffers = self.BUFFERS_3D if self.capture_supported else ('JPEG_IMAGE',)
+            self._fg.start([getattr(buffer_id, b) for b in buffers])
         except Exception as e:  # noqa: BLE001
-            self._error = f'cannot open {self.model} at {self.ip} {self.port}: {e}'
-            self._fg = None
+            self.close()
+            self._error = f'cannot open {self.ip} {self.port}: {e}'
+
+    def _on_error(self, error):
+        with self._lock:
+            self._error = f'{self.port} (TCP {self.pcic_port}): {error}'
 
     def _on_frame(self, frame):
         b = self._bid
         try:
-            xyz = np.asarray(frame.get_buffer(b.XYZ), float).copy()
-            amp = np.asarray(frame.get_buffer(b.NORM_AMPLITUDE_IMAGE), float).copy()
-            conf = np.asarray(frame.get_buffer(b.CONFIDENCE_IMAGE)).astype(np.int64).copy()
+            if self.capture_supported:
+                xyz = np.array(frame.get_buffer(b.XYZ), dtype=float, copy=True)
+                amp = np.array(frame.get_buffer(b.NORM_AMPLITUDE_IMAGE), dtype=float, copy=True)
+                conf = np.array(frame.get_buffer(b.CONFIDENCE_IMAGE), dtype=np.int64, copy=True)
+                if amp.ndim == 3 and amp.shape[-1] == 1:
+                    amp = amp[..., 0]
+                if conf.ndim == 3 and conf.shape[-1] == 1:
+                    conf = conf[..., 0]
+                if xyz.ndim != 3 or xyz.shape[-1] != 3 or amp.shape != xyz.shape[:2] or conf.shape != xyz.shape[:2]:
+                    raise ValueError(f'incompatible 3D buffer shapes: XYZ {xyz.shape}, amplitude {amp.shape}, confidence {conf.shape}')
+            else:
+                jpeg = np.asarray(frame.get_buffer(b.JPEG_IMAGE), dtype=np.uint8).tobytes()
+                if not jpeg.startswith(b'\xff\xd8'):
+                    raise ValueError('JPEG buffer is missing its image header')
         except Exception as e:  # noqa: BLE001
-            self._error = f'bad frame: {e}'
+            self._on_error(f'bad frame: {e}')
             return
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
             self._count += 1
             if self._t_last:
                 dt = now - self._t_last
                 self._fps = 0.8 * self._fps + 0.2 * (1.0 / dt) if dt > 0 else self._fps
             self._t_last = now
-            self._frame = Frame(xyz, amp, conf, 'live', now, self._count,
-                                {'camera': self.model, 'ip': self.ip, 'port': self.port,
-                                 'extrinsicHeadToUser': self._extrinsic, **self.frame_info})
+            if self.capture_supported:
+                self._frame = Frame(xyz, amp, conf, 'live', time.time(), self._count,
+                                    {'camera': self.model, 'ip': self.ip, 'port': self.port,
+                                     'extrinsicHeadToUser': self._extrinsic, **self.frame_info})
+            else:
+                self._jpeg = jpeg
             self._error = ''
 
     def status(self):
         with self._lock:
-            age = time.time() - self._t_last if self._t_last else None
-            connected = self._fg is not None and age is not None and age < 2.0
+            now = time.monotonic()
+            age = now - self._t_last if self._t_last else None
+            connected = self._fg is not None and age is not None and age < self.MAX_FRAME_AGE_S
+            error = self._error
+            if self._fg is not None and not connected and not error:
+                if now - self._started_at >= self.timeout_ms / 1000:
+                    error = (f'No fresh {self.port_type} frames from {self.port} (TCP {self.pcic_port}). '
+                             'Check the head is in RUN state and close other apps streaming this port.')
+                else:
+                    error = 'waiting for frames'
             return {'kind': self.kind, 'label': SOURCE_LABELS['live'], 'connected': connected,
                     'camera': self.model, 'ip': self.ip, 'port': self.port, 'head_state': self._state,
+                    'ports': self.ports, 'port_type': self.port_type, 'pcic_port': self.pcic_port,
+                    'capture_supported': self.capture_supported,
                     'extrinsicHeadToUser': self._extrinsic, 'frames': self._count,
                     'fps': round(self._fps, 1), 'last_frame_age_s': None if age is None else round(age, 2),
-                    'error': self._error or ('' if connected else 'waiting for frames' if self._fg else '')}
+                    'error': error}
 
     def latest(self):
         with self._lock:
-            return self._frame
+            return self._frame if self._has_fresh_frame() else None
+
+    def latest_jpeg(self):
+        with self._lock:
+            return self._jpeg if self._has_fresh_frame() else None
+
+    def _has_fresh_frame(self):
+        return self._fg is not None and self._t_last > 0 and time.monotonic() - self._t_last < self.MAX_FRAME_AGE_S
 
     def close(self):
         if self._fg is not None:
@@ -222,7 +280,8 @@ class O3RSource(Source):
                 self._fg.stop().wait()
             except Exception:  # noqa: BLE001
                 pass
-            self._fg = None
+            with self._lock:
+                self._fg = self._frame = self._jpeg = None
 
 
 class ReplaySource(Source):

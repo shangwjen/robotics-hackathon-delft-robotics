@@ -1,5 +1,15 @@
 {
-  "camera": {"model": "O3R222", "ip": "192.168.0.69", "port": "port2"},
+  "camera": {
+    "model": "O3R222",
+    "ip": "169.254.139.12",
+    "port": "port4",
+    "port_labels": {
+      "port1": "Fixed monitoring depth",
+      "port2": "Wrist RGB",
+      "port3": "Fixed monitoring RGB",
+      "port4": "Wrist depth"
+    }
+  },
   "brick": {"length_mm": 200.0, "width_mm": 100.0, "height_mm": 80.0},
   "correction": {"standoff_mm": 0.0, "max_translation_mm": 60.0, "max_rotation_deg": 30.0},
   "yolo": {"enabled": true, "model": "models/brick_obb.pt", "conf": 0.3},

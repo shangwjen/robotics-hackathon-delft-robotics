@@ -54,11 +54,13 @@
     <h2>Camera source</h2>
     <div class="row">
       <select id="mode">
-        <option value="live">Live O3R222</option>
+        <option value="live">Live O3R</option>
         <option value="replay">Recorded frames (.npz)</option>
         <option value="sim">Simulated camera</option>
       </select>
-      <span id="liveOpts"><label>VPU IP</label> <input id="ip" size="13"> <label>port</label> <input id="port" size="6"></span>
+      <span id="liveOpts"><label for="ip">VPU IP</label> <input id="ip" size="13"> <label for="port">Port</label> <input id="port" size="6">
+        <select id="knownPorts" aria-label="Detected VPU ports" hidden></select>
+      </span>
       <span id="replayOpts"><label>file/folder</label> <input id="rpath" size="22" value="data/samples"></span>
       <button id="applySrc">Switch</button>
     </div>
@@ -67,11 +69,12 @@
   </div>
   <div class="card">
     <h2>Live view <span id="liveFps" class="mute"></span></h2>
-    <div class="row"><label><input type="radio" name="view" value="amplitude" checked> amplitude</label>
+    <div id="viewControls" class="row"><label><input type="radio" name="view" value="amplitude" checked> amplitude</label>
       <label><input type="radio" name="view" value="depth"> depth</label></div>
+    <div id="rgbHint" class="mute" hidden>2D RGB preview. Switch to a 3D port to capture and detect bricks.</div>
     <div class="imgwrap"><img id="live" alt="live camera"><span id="liveTag" class="badge tag"></span></div>
     <div class="row" style="margin-top:10px">
-      <button class="primary" id="btnCapture">1 · Capture</button>
+      <button class="primary" id="btnCapture" disabled>1 · Capture</button>
       <button class="primary" id="btnDetect" disabled>2 · Detect bricks</button>
       <button class="primary" id="btnCorrect" disabled>3 · Calculate correction</button>
     </div>
@@ -108,6 +111,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let st = null, capId = null, det = null, selected = null, capImg = new Image();
+let sourceRevision = 0, switching = false, activeSourceKey = null, inventoryKey = '';
 const LBL = {live:'LIVE CAMERA', replay:'RECORDED FRAME', simulated:'SIMULATED'};
 const POSE = ['x','y','z','A','B','C'];
 $('poseRow').innerHTML = POSE.map(k => `<label>${k}</label><input class="num" id="p_${k}" type="number" step="0.1">`).join('');
@@ -123,20 +127,45 @@ function view() { return document.querySelector('input[name=view]:checked').valu
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 
 async function refreshStatus() {
-  try { st = await api('status'); } catch (e) { $('camState').textContent = 'app not reachable'; return; }
+  if (switching) return;
+  const revision = sourceRevision;
+  let status;
+  try { status = await api('status'); } catch (e) {
+    if (revision !== sourceRevision) return;
+    st = null;
+    $('camState').textContent = 'app not reachable';
+    $('btnCapture').disabled = true;
+    $('live').removeAttribute('src');
+    return;
+  }
+  if (revision !== sourceRevision) return;
+  st = status;
   const s = st.source;
+  const portLabels = st.camera.port_labels || {};
   $('modeBadge').className = 'badge b-' + s.kind; $('modeBadge').textContent = s.label;
   badge($('liveTag'), s.kind);
   let txt = s.connected ? 'connected' : 'not connected';
-  if (s.kind === 'live') txt += ` · ${s.camera} at ${s.ip} ${s.port}` + (s.head_state ? ` · head ${s.head_state}` : '') + ` · ${s.frames} frames`;
+  if (s.kind === 'live') txt += ` · ${s.ip} ${s.port}` + (s.port_type ? ` · ${s.port_type}` : '') +
+    (portLabels[s.port] ? ` · ${portLabels[s.port]}` : '') +
+    (s.pcic_port ? ` · TCP ${s.pcic_port}` : '') + (s.head_state ? ` · head ${s.head_state}` : '') + ` · ${s.frames} frames`;
   if (s.kind === 'replay') txt += ` · ${s.count} file(s)`;
   if (s.kind === 'simulated') txt += ` · ${s.camera}`;
   $('camState').textContent = txt;
   $('liveFps').textContent = s.fps ? `${s.fps} fps` : '';
   $('srcErr').textContent = s.error || '';
-  if (document.activeElement !== $('mode')) $('mode').value = s.kind === 'simulated' ? 'sim' : s.kind;
-  if (!$('ip').value) $('ip').value = st.camera.ip;
-  if (!$('port').value) $('port').value = st.camera.port;
+  const key = JSON.stringify([s.kind, s.ip, s.port]);
+  if (activeSourceKey !== key) {
+    activeSourceKey = key;
+    $('mode').value = s.kind === 'simulated' ? 'sim' : s.kind;
+    $('ip').value = s.ip || st.camera.ip;
+    $('port').value = s.port || st.camera.port;
+  }
+  renderPorts(s.ports || [], portLabels);
+  const rgb = s.port_type === '2D';
+  $('rgbHint').hidden = !rgb;
+  $('viewControls').style.display = rgb ? 'none' : '';
+  $('btnCapture').disabled = !s.connected || s.capture_supported === false;
+  if (!s.connected) $('live').removeAttribute('src');
   $('replayNav').style.display = s.kind === 'replay' ? '' : 'none';
   if (s.kind === 'replay') $('rinfo').textContent = s.file ? `${s.index + 1}/${s.count}: ${s.file.split('/').pop()}` : '';
   showOpts();
@@ -151,6 +180,22 @@ async function refreshStatus() {
     `<div>YOLO check</div><div>${st.yolo.available ? `on · ${esc(st.yolo.model.split('/').pop())} (${st.yolo.task})` : `<span class="mute">off: ${esc(st.yolo.error)}</span>`}</div>` +
     `<div>brick</div><div>${st.brick.length_mm} × ${st.brick.width_mm} × ${st.brick.height_mm} mm</div>`;
 }
+function renderPorts(ports, labels) {
+  const choices = ports.filter(p => p.kind === '2D' || p.kind === '3D').map(p =>
+    [p.port, [p.port, p.kind, labels[p.port]].filter(Boolean).join(' · ')]);
+  const key = JSON.stringify(choices);
+  if (key === inventoryKey) return;
+  inventoryKey = key;
+  const menu = $('knownPorts');
+  menu.hidden = choices.length === 0;
+  menu.replaceChildren(new Option('Detected ports', ''),
+    ...choices.map(([port, label]) => new Option(label, port)));
+}
+$('knownPorts').onchange = () => {
+  const menu = $('knownPorts');
+  if (menu.value) $('port').value = menu.value;
+  menu.value = '';
+};
 function showOpts() {
   const m = $('mode').value;
   $('liveOpts').style.display = m === 'live' ? '' : 'none';
@@ -158,24 +203,39 @@ function showOpts() {
 }
 $('mode').onchange = showOpts;
 
-// live view: poll one PNG at a time
+// Poll one image at a time and discard responses from the previous source.
 let liveBusy = false;
 function pollLive() {
-  if (liveBusy) return;
+  if (liveBusy || switching || !st?.source.connected) return;
   liveBusy = true;
+  const revision = sourceRevision;
   const img = new Image();
-  img.onload = () => { $('live').src = img.src; liveBusy = false; };
+  img.onload = () => {
+    if (revision === sourceRevision && st?.source.connected) $('live').src = img.src;
+    liveBusy = false;
+  };
   img.onerror = () => { liveBusy = false; };
   img.src = `/api/live.png?view=${view()}&t=${Date.now()}`;
 }
 setInterval(pollLive, 250); setInterval(refreshStatus, 1500);
 
 $('applySrc').onclick = async () => {
+  switching = true;
+  sourceRevision++;
+  $('applySrc').disabled = true;
+  $('btnCapture').disabled = true;
+  $('live').removeAttribute('src');
+  let error = '';
   try {
-    await api('source', {mode: $('mode').value, ip: $('ip').value, port: $('port').value, path: $('rpath').value});
-    $('srcErr').textContent = '';
-  } catch (e) { $('srcErr').textContent = e.message; }
-  refreshStatus();
+    await api('source', {mode: $('mode').value, ip: $('ip').value.trim(), port: $('port').value.trim(), path: $('rpath').value});
+    activeSourceKey = null;
+  } catch (e) { error = e.message; }
+  finally {
+    switching = false;
+    $('applySrc').disabled = false;
+    await refreshStatus();
+    if (error) $('srcErr').textContent = error;
+  }
 };
 $('prev').onclick = () => api('replay/step', {k:-1}).then(refreshStatus);
 $('next').onclick = () => api('replay/step', {k:1}).then(refreshStatus);
@@ -196,7 +256,7 @@ $('btnCapture').onclick = async () => {
     const c = await api('capture', {});
     capId = c.id; det = null; selected = null;
     badge($('capTag'), c.source);
-    $('capInfo').textContent = `${c.id} · ${c.captured_at} · frame ${c.frame_count} · ${(c.valid_share * 100).toFixed(0)}% valid depth`;
+    $('capInfo').textContent = `${c.id}${c.meta.port ? ' · ' + c.meta.port : ''} · ${c.captured_at} · frame ${c.frame_count} · ${(c.valid_share * 100).toFixed(0)}% valid depth`;
     fillPose(c.flange_posx, c.pose_source);
     $('btnDetect').disabled = false; $('btnCorrect').disabled = true; $('dl').disabled = true; $('saveNpz').disabled = false;
     $('result').innerHTML = '<span class="mute">Captured. Now Detect bricks.</span>'; $('saved').textContent = '';

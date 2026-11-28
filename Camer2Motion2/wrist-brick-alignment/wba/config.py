@@ -21,8 +21,8 @@ APP_DIR = os.path.dirname(HERE)
 DEFAULTS = {
     'camera': {
         'model': 'O3R222',
-        'ip': '192.168.0.69',          # VPU address ($IFM3D_IP overrides)
-        'port': 'port2',               # VPU port the O3R222 head is plugged into
+        'ip': '169.254.139.12',         # VPU address ($IFM3D_IP overrides)
+        'port': 'port4',               # wrist 3D stream used for alignment
         'timeout_ms': 3000,
         # The XYZ buffer is in the O3R "user" frame: the head frame moved by the port's
         # extrinsicHeadToUser setting. ifm convention: X out of the lens (viewing direction),
