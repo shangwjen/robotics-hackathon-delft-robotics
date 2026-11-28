@@ -110,7 +110,7 @@ case "${1:-}" in
     docker compose exec ros pkill -f "ros2 launch" 2>/dev/null || true
     sleep 3
     # Ctrl+C on a launch can leave nodes behind (e.g. mujoco_bridge); stop those too.
-    docker compose exec ros pkill -f "ros2_control_node|mujoco_bridge|robot_state_publisher|rviz2|spawner|io_suction_bridge|brick_pick_drop" 2>/dev/null || true
+    docker compose exec ros pkill -f "ros2_control_node|mujoco_bridge|robot_state_publisher|rviz2|spawner|io_suction_bridge|brick_pick_drop|move_group" 2>/dev/null || true
     docker compose restart emulator
     echo "Waiting for the virtual controller to start..."
     for i in $(seq 1 90); do

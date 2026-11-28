@@ -2,7 +2,11 @@
 
 Based on dsr_bringup2_mujoco.launch.py, but with our own scene, tool and suction plugin.
 The emulator runs in its own container (host:=emulator) and is NOT started here.
+
+moveit:=true also starts MoveIt (move_group + MoveIt RViz) and Doosan's dsr_moveit_controller,
+the same way dsr_moveit_config_m1013/start.launch.py does. DSR_ROBOT2 scripts keep working.
 """
+import re
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
@@ -95,14 +99,51 @@ def launch_setup(context):
     io_bridge = Node(package='m1013_brick', executable='io_suction_bridge.py', output='screen',
                      parameters=[str(pkg / 'config' / 'brick_task.yaml')])
 
+    after_dsr_ctrl = [mj_rsp, mj_node, mj_spawners, io_bridge]
+    if LaunchConfiguration('moveit').perform(context).lower() == 'true':
+        after_dsr_ctrl += moveit_actions(dsr_description, gui, out)
+    else:
+        after_dsr_ctrl.append(rviz)
+
     # Start MuJoCo once the Doosan controller is up (same order as Doosan's launch)
-    start_mujoco = RegisterEventHandler(OnProcessExit(
-        target_action=dsr_ctrl, on_exit=[mj_rsp, mj_node, mj_spawners, rviz, io_bridge]))
+    start_mujoco = RegisterEventHandler(OnProcessExit(target_action=dsr_ctrl, on_exit=after_dsr_ctrl))
 
     cleanup = RegisterEventHandler(OnShutdown(on_shutdown=lambda e, c: shutil.rmtree(out, ignore_errors=True)))
 
     return [LogInfo(msg=f'MuJoCo scene: {scene}'), control_node, rsp, jsb, dsr_ctrl, mj_bridge,
             start_mujoco, cleanup]
+
+
+def moveit_actions(dsr_description, gui, out):
+    """dsr_moveit_controller (FollowJointTrajectory into Doosan's driver), then move_group + MoveIt RViz."""
+    from moveit_configs_utils import MoveItConfigsBuilder
+
+    cfg_pkg = f'dsr_moveit_config_{MODEL}'
+    cfg = (MoveItConfigsBuilder(MODEL, 'robot_description', cfg_pkg)
+           .robot_description(file_path=f'config/{MODEL}.urdf.xacro')
+           .robot_description_semantic(file_path='config/dsr.srdf.xacro', mappings={'gripper': 'none'})
+           .trajectory_execution(file_path='config/moveit_controllers.yaml')
+           .planning_pipelines(pipelines=['ompl', 'pilz_industrial_motion_planner'],
+                               default_planning_pipeline='ompl')
+           .to_moveit_configs())
+
+    # Already defined in dsr_controller2.yaml; runs next to dsr_controller2 like in Doosan's MoveIt launch.
+    moveit_ctrl = Node(package='controller_manager', executable='spawner', namespace=NS,
+                       arguments=['dsr_moveit_controller', '-c', 'controller_manager'])
+    # Our robot_description (virtual controller at host:=emulator) overrides the config package's one.
+    move_group = Node(package='moveit_ros_move_group', executable='move_group', namespace=NS, output='screen',
+                      parameters=[cfg.to_dict(), dsr_description])
+
+    rviz_cfg = Path(get_package_share_directory(cfg_pkg)) / 'launch' / 'moveit.rviz'
+    rviz_file = out / 'moveit.rviz'
+    rviz_file.write_text(re.sub(r'Move Group Namespace:.*', f'Move Group Namespace: /{NS}', rviz_cfg.read_text()))
+    rviz = Node(package='rviz2', executable='rviz2', name='rviz2_moveit', output='log',
+                arguments=['-d', str(rviz_file)],
+                parameters=[cfg.planning_pipelines, cfg.robot_description_kinematics, cfg.joint_limits,
+                            cfg.robot_description_semantic, dsr_description],
+                condition=IfCondition(gui))
+
+    return [moveit_ctrl, RegisterEventHandler(OnProcessExit(target_action=moveit_ctrl, on_exit=[move_group, rviz]))]
 
 
 def generate_launch_description():
@@ -111,5 +152,6 @@ def generate_launch_description():
         DeclareLaunchArgument('port', default_value='12345'),
         DeclareLaunchArgument('gui', default_value='true', description='Start RViz'),
         DeclareLaunchArgument('headless', default_value='false', description='Run MuJoCo without its window'),
+        DeclareLaunchArgument('moveit', default_value='false', description='Also start MoveIt (move_group + MoveIt RViz)'),
         OpaqueFunction(function=launch_setup),
     ])

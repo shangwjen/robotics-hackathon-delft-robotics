@@ -19,6 +19,12 @@
   <exec_depend>dsr_description2</exec_depend>
   <exec_depend>dsr_controller2</exec_depend>
   <exec_depend>mujoco_ros2_control</exec_depend>
+  <exec_depend>dsr_moveit_config_m1013</exec_depend>
+  <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>moveit_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>shape_msgs</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

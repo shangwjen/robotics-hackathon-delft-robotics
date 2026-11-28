@@ -24,7 +24,8 @@ install(TARGETS m1013_suction_plugin
   ARCHIVE DESTINATION lib
   RUNTIME DESTINATION bin)
 install(DIRECTORY launch config mujoco DESTINATION share/${PROJECT_NAME})
-install(PROGRAMS scripts/brick_pick_drop.py scripts/io_suction_bridge.py
+install(PROGRAMS scripts/brick_pick_drop.py scripts/io_suction_bridge.py scripts/move_to_a.py
+  scripts/move_to_a_moveit.py
   DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
