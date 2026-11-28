@@ -1,0 +1,50 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="m1013 brick scene">
+  <!-- The robot (with the suction tool) is included automatically by the launch file. -->
+  <!-- meshdir is set by the launch file to Doosan's mujoco_models folder. -->
+  <compiler angle="radian" meshdir="." />
+  <option cone="elliptic" impratio="10" integrator="implicitfast"/>
+  <statistic center="0.5 0 0.3" extent="1.2" />
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
+    <rgba haze="0.15 0.25 0.35 1" />
+    <global azimuth="150" elevation="-25" />
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072" />
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8" width="300" height="300" />
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2" />
+    <material name="wood" rgba="0.62 0.47 0.30 1"/>
+    <material name="brick_red" rgba="0.70 0.25 0.15 1"/>
+    <material name="drop_zone" rgba="0.2 0.6 0.25 1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 2.0" dir="0 0 -1" directional="true" />
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" />
+
+    <!-- LAYOUT (placeholder, edit to match your cell). Robot base is at the origin.
+         Keep these numbers in sync with config/brick_task.yaml. -->
+
+    <!-- Pick table: top surface at z = 0.30 m, centred at x = 0.55, y = -0.35 -->
+    <geom name="pick_table" type="box" size="0.20 0.20 0.15" pos="0.55 -0.35 0.15" material="wood"/>
+
+    <!-- Drop table: top surface at z = 0.30 m, centred at x = 0.55, y = 0.35 -->
+    <geom name="drop_table" type="box" size="0.20 0.20 0.15" pos="0.55 0.35 0.15" material="wood"/>
+    <geom name="drop_mark" type="box" size="0.11 0.06 0.001" pos="0.55 0.35 0.301" material="drop_zone" contype="0" conaffinity="0"/>
+
+    <!-- Brick: 20 x 10 x 8 cm, ~3 kg, lying flat on the pick table -->
+    <body name="brick" pos="0.55 -0.35 0.34">
+      <freejoint name="brick_free"/>
+      <geom name="brick" type="box" size="0.10 0.05 0.04" mass="3.0" material="brick_red"
+            friction="0.9 0.01 0.001" condim="4" solref="0.005 1"/>
+    </body>
+  </worldbody>
+
+  <equality>
+    <!-- Switched on/off by the SuctionPlugin when the vacuum output changes. -->
+    <weld name="suction_weld" body1="suction_tool" body2="brick" active="false" solref="0.005 1"/>
+  </equality>
+</mujoco>

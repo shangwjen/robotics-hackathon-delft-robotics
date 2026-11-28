@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M1013 Control Panel</title>
+<style>
+  :root { --bg:#14171c; --panel:#1d2128; --line:#2c323c; --text:#e4e7ec; --dim:#8b93a1;
+          --ok:#4cc38a; --warn:#e5b454; --err:#f06a6a; --cmd:#6aa9f0; --accent:#3b82f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line);
+           background:var(--panel); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  .pill { padding:3px 10px; border-radius:999px; background:#2a3039; font-size:13px; white-space:nowrap; }
+  .pill.ok { background:#1f3b2e; color:var(--ok); } .pill.warn { background:#3d3320; color:var(--warn); }
+  .pill.err { background:#3f2224; color:var(--err); } .pill.real { background:#4a1f22; color:#ffb4b4; font-weight:600; }
+  #stop { margin-left:auto; background:#d92d2d; color:#fff; font-weight:700; font-size:18px; border:0;
+          border-radius:8px; padding:10px 28px; cursor:pointer; box-shadow:0 0 0 3px #5a1515; }
+  #stop:active { background:#a81f1f; }
+  main { flex:1; display:flex; min-height:0; }
+  #controls { width:430px; overflow-y:auto; padding:12px; border-right:1px solid var(--line); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 10px; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+  label { color:var(--dim); font-size:13px; }
+  input[type=text], input[type=number], select { background:#11141a; color:var(--text); border:1px solid var(--line);
+          border-radius:6px; padding:5px 7px; font:inherit; }
+  input[type=number] { width:70px; }
+  button { background:#2b323d; color:var(--text); border:1px solid #3a4250; border-radius:6px; padding:6px 12px;
+           font:inherit; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none; }
+  button:hover { background:#343c49; } button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.on { background:#1f6b45; border-color:#2a8a5a; } button.off { background:#5b2a2a; border-color:#7a3838; }
+  .grid6 { display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; margin-bottom:8px; }
+  .grid6 input { width:100%; } .grid6 span { font-size:12px; color:var(--dim); text-align:center; }
+  .jog { display:grid; grid-template-columns:40px 1fr 1fr 70px; gap:4px 6px; align-items:center; }
+  .jog button { padding:8px 0; font-weight:600; } .jog button.held { background:var(--accent); }
+  .jog .val { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--dim); text-align:right; }
+  .note { font-size:12px; color:var(--dim); margin-top:6px; }
+  #logwrap { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #logbar { display:flex; gap:6px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #logbar .f { padding:3px 9px; font-size:12px; } #logbar .f.active { background:var(--accent); border-color:var(--accent); }
+  #log { flex:1; overflow-y:auto; padding:6px 12px; font:12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  .l { white-space:pre-wrap; word-break:break-word; border-bottom:1px solid #1a1e24; padding:1px 0; }
+  .l .t { color:#677080; } .l .s { display:inline-block; width:58px; color:#8b93a1; }
+  .l.ERROR, .l.FATAL { color:var(--err); } .l.WARN { color:var(--warn); } .l.OK { color:var(--ok); }
+  .l.CMD { color:var(--cmd); font-weight:600; } .l.NOTE { color:#c9a7ff; }
+  @media (max-width:900px){ body{height:auto} main{flex-direction:column} #controls{width:100%;border-right:0} #log{min-height:60vh} }
+  #acts { border-bottom:1px solid var(--line); padding:8px 12px; background:#171a20; }
+  #acts h3 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); font-weight:600; }
+  .act { display:grid; grid-template-columns:minmax(0,1.3fr) 92px 150px minmax(0,1.6fr); gap:10px; align-items:center;
+         font-size:13px; padding:3px 0; }
+  .act .lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .act .det { color:var(--dim); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { text-align:center; border-radius:4px; padding:1px 6px; font-size:12px; font-weight:700; }
+  .b-waiting, .b-moving, .b-jogging { background:#23364f; color:#9cc4ff; }
+  .b-ok { background:#1f3b2e; color:var(--ok); } .b-failed { background:#3f2224; color:var(--err); }
+  .b-timeout { background:#d92d2d; color:#fff; } .b-stopped { background:#3d3320; color:var(--warn); }
+  .bar { height:6px; background:#2a3039; border-radius:3px; overflow:hidden; position:relative; }
+  .bar i { position:absolute; inset:0 auto 0 0; background:var(--cmd); }
+  .bar.late i { background:var(--err); }
+  .tm { font:12px ui-monospace, Menlo, monospace; color:var(--dim); white-space:nowrap; }
+  .act.timeout .lbl, .act.failed .lbl { color:var(--err); }
+  .mono { font-family:ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>M1013 Control Panel</h1>
+  <span id="conn" class="pill err">Not connected</span>
+  <span id="target" class="pill" style="display:none"></span>
+  <span id="rstate" class="pill">State: -</span>
+  <span id="rmode" class="pill">Mode: -</span>
+  <span id="vac" class="pill">Vacuum: -</span>
+  <span id="stale" class="pill err" style="display:none"></span>
+  <button id="stop" title="Quick stop (also the Esc key)">STOP</button>
+</header>
+<main>
+  <div id="controls">
+    <section>
+      <h2>Connection</h2>
+      <div class="row">
+        <label><input type="radio" name="target" value="sim" checked> Simulator</label>
+        <label><input type="radio" name="target" value="real"> Real robot</label>
+        <input type="text" id="host" value="__DEFAULT_HOST__" size="15" title="Controller IP (real robot)">
+      </div>
+      <div class="row">
+        <button id="btnTest">Test connection</button>
+        <button id="btnConnect" class="primary">Connect</button>
+        <button id="btnDisconnect">Disconnect</button>
+        <label title="Show the robot in RViz at localhost:6080"><input type="checkbox" id="rviz"> RViz</label>
+      </div>
+      <div class="row">
+        <button id="btnServo" title="Servo on after power-up, or clear a protective stop">Servo on / reset</button>
+        <label>Speed override</label><input type="number" id="ovr" value="100" min="1" max="100">
+        <button id="btnOvr">Set %</button>
+      </div>
+      <div class="note" id="limitsNote"></div>
+    </section>
+
+    <section>
+      <h2>Where the robot is now</h2>
+      <div class="grid6" id="nowJ"></div>
+      <div class="grid6" id="nowX"></div>
+      <div class="note" id="moving"></div>
+    </section>
+
+    <section>
+      <h2>Vacuum (control box output __SUCTION_OUTPUT__)</h2>
+      <div class="row">
+        <button id="vacOn" class="on">Vacuum ON</button>
+        <button id="vacOff" class="off">Vacuum OFF</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Jog (hold to move)</h2>
+      <div class="row">
+        <select id="jogSpace"><option value="joint">Joints</option><option value="base">Tool XYZ, base frame</option><option value="tool">Tool XYZ, tool frame</option></select>
+        <label>Speed %</label><input type="number" id="jogPct" value="5" min="1" max="50">
+      </div>
+      <div class="jog" id="jog"></div>
+      <div class="note">The robot moves only while you hold a button, and stops if this page loses contact.</div>
+    </section>
+
+    <section>
+      <h2>Move to a position</h2>
+      <div class="row">
+        <select id="moveKind"><option value="j">Joint angles (movej), deg</option><option value="l">Tool position (movel), mm / deg</option></select>
+        <label><input type="checkbox" id="relative"> Relative (move by)</label>
+      </div>
+      <div class="grid6" id="tgtLabels"></div>
+      <div class="grid6" id="tgt"></div>
+      <div class="row">
+        <button id="btnUseCurrent" title="Copy where the robot is now into the boxes">Use current</button>
+        <button id="btnHome">Home values</button>
+        <button id="btnZero" title="Set all to 0 (useful with Relative)">Zeros</button>
+      </div>
+      <div class="row">
+        <label>Speed</label><input type="number" id="vel" value="10"><span id="velUnit" class="note">deg/s</span>
+        <label>Accel</label><input type="number" id="acc" value="20">
+        <button id="btnMove" class="primary">Move</button>
+      </div>
+      <div class="note">Tip: press "Use current", change one value (e.g. Z + 50), then Move. Or tick Relative and enter only the change.</div>
+    </section>
+
+    <section>
+      <h2>Saved positions</h2>
+      <div class="row"><input type="text" id="saveName" placeholder="name" size="12"><button id="btnSave">Save current</button></div>
+      <div id="saved"></div>
+      <div class="note">Saved in this browser. Click a name to load it into "Move to a position".</div>
+    </section>
+  </div>
+
+  <div id="logwrap">
+    <div id="acts"><h3>Command status (live, with timeouts)</h3><div id="actList"><div class="note">No commands yet.</div></div></div>
+    <div id="logbar">
+      <strong style="margin-right:6px">Live log</strong>
+      <button class="f active" data-f="all">All</button>
+      <button class="f" data-f="cmd">Commands</button>
+      <button class="f" data-f="robot">Robot</button>
+      <button class="f" data-f="driver">Driver</button>
+      <button class="f" data-f="ros">ROS</button>
+      <button class="f" data-f="problems">Problems</button>
+      <input type="text" id="search" placeholder="search" size="12">
+      <label><input type="checkbox" id="follow" checked> Follow</label>
+      <button id="btnNote" title="Add your own note to the log">Add note</button>
+      <button id="btnClear">Clear view</button>
+      <a href="/log.txt" target="_blank"><button>Full log file</button></a>
+    </div>
+    <div id="log"></div>
+  </div>
+</main>
+<script>
+const HOME = __HOME__;
+const $ = id => document.getElementById(id);
+const AX = ['J1','J2','J3','J4','J5','J6'], TX = ['X','Y','Z','Rx','Ry','Rz'];
+let state = {}, lines = [], filter = 'all';
+
+function post(cmd, body = {}) {
+  // The panel server answers at once (slow work runs in the background), so 8 s without an answer means it is stuck or gone.
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  return fetch('/api/' + cmd, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:ctl.signal })
+    .catch(e => {
+      const msg = e.name === 'AbortError' ? `TIMEOUT: the control panel server did not answer "${cmd}" within 8 s`
+                                          : 'Cannot reach the control panel server (is ./run.sh gui still running?)';
+      addLine({t:new Date().toTimeString().slice(0,8), src:'gui', lvl:'ERROR', msg});
+      showAct({id:'local' + Date.now(), label:cmd, status: e.name === 'AbortError' ? 'timeout' : 'failed', detail:msg, timeout:8, age:8, elapsed:8});
+    })
+    .finally(() => clearTimeout(t));
+}
+
+// ---------- command status rows (live countdown + timeout) ----------
+const acts = new Map();
+const LABEL = {waiting:'WAITING', moving:'MOVING', jogging:'JOGGING', ok:'OK', failed:'FAILED', timeout:'TIMEOUT', stopped:'STOPPED'};
+function showAct(a) {
+  a.since = performance.now() - (a.age || 0) * 1000;
+  a.base = (a.elapsed || 0) - (a.age || 0);
+  acts.set(a.id, a);
+  while (acts.size > 6) acts.delete(acts.keys().next().value);
+  drawActs();
+}
+function drawActs() {
+  const list = $('actList'); if (!acts.size) return;
+  list.innerHTML = '';
+  [...acts.values()].reverse().forEach(a => {
+    const live = ['waiting','moving','jogging'].includes(a.status);
+    const phase = live ? (performance.now() - a.since) / 1000 : (a.age || 0);
+    const total = live ? a.base + phase : (a.elapsed || 0);
+    const late = live && a.timeout > 0 && phase > a.timeout;
+    const pct = a.timeout > 0 ? Math.min(100, phase / a.timeout * 100) : 100;
+    const row = document.createElement('div'); row.className = 'act ' + a.status;
+    row.innerHTML = `<span class="lbl"></span><span class="badge b-${a.status}">${LABEL[a.status] || a.status}</span>
+      <span>${live && a.timeout > 0 ? `<div class="bar ${late ? 'late' : ''}"><i style="width:${pct}%"></i></div>` : ''}
+      <span class="tm">${live && a.timeout > 0 ? `${phase.toFixed(1)} s of ${a.timeout} s` : `${total.toFixed(1)} s`}</span></span><span class="det"></span>`;
+    row.querySelector('.lbl').textContent = a.label; row.querySelector('.lbl').title = a.label;
+    const det = late ? 'over the time limit, waiting for the controller...' : a.detail; 
+    row.querySelector('.det').textContent = det; row.querySelector('.det').title = det;
+    list.appendChild(row);
+  });
+}
+setInterval(() => { if ([...acts.values()].some(a => ['waiting','moving','jogging'].includes(a.status))) drawActs(); }, 100);
+const target = () => document.querySelector('input[name=target]:checked').value;
+
+// ---------- log ----------
+function visible(e) {
+  if (filter === 'problems' && !['WARN','ERROR','FATAL'].includes(e.lvl)) return false;
+  if (!['all','problems'].includes(filter) && e.src !== filter && !(filter === 'robot' && e.src === 'gui')) return false;
+  const q = $('search').value.toLowerCase();
+  return !q || e.msg.toLowerCase().includes(q);
+}
+function render(e) {
+  const d = document.createElement('div');
+  d.className = 'l ' + e.lvl;
+  d.innerHTML = `<span class="t">${e.t}</span> <span class="s">${e.src}</span>`;
+  d.appendChild(document.createTextNode(e.msg));
+  return d;
+}
+function addLine(e) {
+  lines.push(e); if (lines.length > 5000) lines.shift();
+  if (!visible(e)) return;
+  const log = $('log'); log.appendChild(render(e));
+  while (log.childNodes.length > 3000) log.removeChild(log.firstChild);
+  if ($('follow').checked) log.scrollTop = log.scrollHeight;
+}
+function redraw() {
+  const log = $('log'); log.innerHTML = '';
+  lines.filter(visible).slice(-3000).forEach(e => log.appendChild(render(e)));
+  log.scrollTop = log.scrollHeight;
+}
+document.querySelectorAll('#logbar .f').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#logbar .f').forEach(x => x.classList.remove('active'));
+  b.classList.add('active'); filter = b.dataset.f; redraw();
+});
+$('search').oninput = redraw;
+$('btnClear').onclick = () => { lines = []; redraw(); };
+$('btnNote').onclick = () => { const t = prompt('Note to add to the log:'); if (t) post('note', {text:t}); };
+
+// ---------- live connection to the server ----------
+function connectEvents() {
+  const es = new EventSource('/events');
+  es.addEventListener('backlog', ev => { lines = []; JSON.parse(ev.data).forEach(e => lines.push(e)); redraw(); });
+  es.addEventListener('log', ev => addLine(JSON.parse(ev.data)));
+  es.addEventListener('state', ev => { state = JSON.parse(ev.data); showState(); });
+  es.addEventListener('act', ev => showAct(JSON.parse(ev.data)));
+  es.onerror = () => { $('conn').className = 'pill err'; $('conn').textContent = 'Panel server unreachable'; };
+}
+connectEvents();
+
+function fmt(v, d=1) { return (v === null || v === undefined) ? '-' : Number(v).toFixed(d); }
+function showState() {
+  const s = state, c = $('conn');
+  if (s.connecting) { c.className = 'pill warn'; c.textContent = 'Connecting...'; }
+  else if (s.connected) { c.className = 'pill ok'; c.textContent = 'Connected'; }
+  else { c.className = 'pill err'; c.textContent = 'Not connected'; }
+  const t = $('target');
+  if (s.connected && s.target) {
+    t.style.display = ''; t.className = 'pill ' + (s.target === 'real' ? 'real' : '');
+    t.textContent = s.target === 'real' ? 'REAL ROBOT' : 'Simulator';
+  } else t.style.display = 'none';
+  const st = $('rstate'); st.textContent = 'State: ' + s.state_name;
+  st.className = 'pill ' + ({STANDBY:'ok', MOVING:'warn'}[s.state_name] || (s.state_name === '-' ? '' : 'err'));
+  $('rmode').textContent = 'Mode: ' + s.mode_name;
+  const v = s.vacuum !== null ? s.vacuum : s.vacuum_cmd;
+  $('vac').textContent = 'Vacuum: ' + (v === null ? '-' : v ? 'ON' : 'OFF') + (s.vacuum === null && s.vacuum_cmd !== null ? ' (as commanded)' : '');
+  $('vac').className = 'pill ' + (v ? 'ok' : '');
+  const sb = $('stale');
+  if (s.connected && s.data_age !== null && s.data_age > (s.stale_after || 3)) { sb.style.display = ''; sb.textContent = `No robot data for ${Math.round(s.data_age)} s`; }
+  else sb.style.display = 'none';
+  const L = s.limits || {};
+  $('limitsNote').textContent = `Speed limits now (${s.target === 'sim' ? 'simulator' : 'real robot'}): joints ${L.jv} deg/s, linear ${L.lv} mm/s, jog ${L.jog}%.`;
+  const j = s.joints || [], x = s.posx || [];
+  AX.forEach((a, i) => $('nj' + i).textContent = fmt(j[i]));
+  TX.forEach((a, i) => $('nx' + i).textContent = fmt(x[i]));
+  $('moving').textContent = s.jogging ? `Jogging ${s.jogging}` : (s.data_age !== null && s.data_age > 3 ? `No position data for ${s.data_age} s` : '');
+  ['btnMove','vacOn','vacOff','btnServo','btnOvr','btnUseCurrent','btnSave'].forEach(id => $(id).disabled = !s.connected);
+  document.querySelectorAll('#jog button').forEach(b => b.disabled = !s.connected);
+  $('btnConnect').disabled = s.connecting || s.connected;
+}
+
+// ---------- current position ----------
+(function () {
+  const nj = $('nowJ'), nx = $('nowX');
+  AX.forEach((a, i) => nj.insertAdjacentHTML('beforeend', `<span>${a}<br><b class="mono" id="nj${i}">-</b></span>`));
+  TX.forEach((a, i) => nx.insertAdjacentHTML('beforeend', `<span>${a}<br><b class="mono" id="nx${i}">-</b></span>`));
+})();
+
+// ---------- jog ----------
+function buildJog() {
+  const sp = $('jogSpace').value, names = sp === 'joint' ? AX : TX, g = $('jog');
+  g.innerHTML = '';
+  names.forEach((n, i) => {
+    g.insertAdjacentHTML('beforeend', `<b>${n}</b><button data-a="${i}" data-d="-1">&minus;</button><button data-a="${i}" data-d="1">+</button><span class="val" id="jv${i}"></span>`);
+  });
+  g.querySelectorAll('button').forEach(b => {
+    b.addEventListener('pointerdown', ev => { ev.preventDefault(); b.setPointerCapture(ev.pointerId); jogStart(b); });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(e => b.addEventListener(e, () => jogEnd(b)));
+  });
+  showState();
+}
+let jogTimer = null, jogBtn = null;
+function jogStart(b) {
+  if (b.disabled) return;
+  if (jogBtn) jogEnd(jogBtn);
+  jogBtn = b; b.classList.add('held');
+  const sp = $('jogSpace').value;
+  const axis = Number(b.dataset.a) + (sp === 'joint' ? 0 : 6);
+  post('jog', {axis, dir:Number(b.dataset.d), pct:Number($('jogPct').value), ref: sp === 'tool' ? 1 : 0});
+  jogTimer = setInterval(() => post('jog_keepalive'), 150);
+}
+function jogEnd(b) {
+  if (jogBtn !== b) return;
+  clearInterval(jogTimer); jogTimer = null; jogBtn = null; b.classList.remove('held');
+  post('jog_stop');
+}
+window.addEventListener('blur', () => { if (jogBtn) jogEnd(jogBtn); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && jogBtn) jogEnd(jogBtn); });
+$('jogSpace').onchange = buildJog;
+buildJog();
+
+// ---------- move to ----------
+function buildTarget() {
+  const names = $('moveKind').value === 'j' ? AX : TX;
+  $('tgtLabels').innerHTML = names.map(n => `<span>${n}</span>`).join('');
+  const old = [...document.querySelectorAll('#tgt input')].map(i => i.value);
+  $('tgt').innerHTML = names.map((n, i) => `<input type="number" step="any" id="t${i}" value="${old[i] ?? 0}">`).join('');
+  const lin = $('moveKind').value === 'l';
+  $('velUnit').textContent = lin ? 'mm/s' : 'deg/s';
+  $('vel').value = lin ? 30 : 10; $('acc').value = lin ? 60 : 20;
+}
+function setTarget(vals) { vals.forEach((v, i) => { const e = $('t' + i); if (e) e.value = Number(v).toFixed(1); }); }
+$('moveKind').onchange = () => { buildTarget(); fillCurrent(); };
+function fillCurrent() {
+  const v = $('moveKind').value === 'j' ? state.joints : state.posx;
+  if (v) { setTarget(v); $('relative').checked = false; }
+}
+$('btnUseCurrent').onclick = fillCurrent;
+$('btnHome').onclick = () => { $('moveKind').value = 'j'; buildTarget(); setTarget(HOME); $('relative').checked = false; };
+$('btnZero').onclick = () => setTarget([0,0,0,0,0,0]);
+$('btnMove').onclick = () => {
+  const vals = [...document.querySelectorAll('#tgt input')].map(i => Number(i.value));
+  if (vals.some(isNaN)) return alert('Fill in all six values.');
+  const body = {vel:Number($('vel').value), acc:Number($('acc').value), relative:$('relative').checked};
+  if (state.target === 'real' && !confirm('Move the REAL robot?\n\n' + (body.relative ? 'by ' : 'to ') + vals.join(', ') + '\n\nKeep the emergency stop within reach.')) return;
+  if ($('moveKind').value === 'j') post('movej', {...body, joints:vals});
+  else post('movel', {...body, pose:vals, ref:0});
+};
+buildTarget();
+
+// ---------- saved positions ----------
+function savedList() { try { return JSON.parse(localStorage.getItem('m1013_saved') || '{}'); } catch { return {}; } }
+function showSaved() {
+  const s = savedList();
+  $('saved').innerHTML = Object.keys(s).length ? '' : '<div class="note">None yet.</div>';
+  Object.entries(s).forEach(([n, p]) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const b = document.createElement('button'); b.textContent = n; b.title = 'J: ' + p.j.join(', ');
+    b.onclick = () => { $('moveKind').value = 'j'; buildTarget(); setTarget(p.j); $('relative').checked = false; };
+    const d = document.createElement('button'); d.textContent = '✕'; d.title = 'Delete';
+    d.onclick = () => { const s = savedList(); delete s[n]; localStorage.setItem('m1013_saved', JSON.stringify(s)); showSaved(); };
+    row.append(b, d, Object.assign(document.createElement('span'), {className:'note', textContent: p.j.map(v => v.toFixed(0)).join(' ')}));
+    $('saved').appendChild(row);
+  });
+}
+$('btnSave').onclick = () => {
+  if (!state.joints) return;
+  const n = $('saveName').value.trim() || ('pos' + (Object.keys(savedList()).length + 1));
+  const s = savedList(); s[n] = {j: state.joints, x: state.posx}; localStorage.setItem('m1013_saved', JSON.stringify(s));
+  post('note', {text: `Saved position "${n}": joints ${state.joints.join(', ')}`});
+  $('saveName').value = ''; showSaved();
+};
+showSaved();
+
+// ---------- buttons ----------
+$('btnTest').onclick = () => post('test', {target:target(), host:$('host').value});
+$('btnConnect').onclick = () => {
+  if (target() === 'real' && !confirm('Connect to the REAL robot at ' + $('host').value + '?\n\nMake sure the area around the robot is clear and the emergency stop is within reach.')) return;
+  post('connect', {target:target(), host:$('host').value, rviz:$('rviz').checked});
+};
+$('btnDisconnect').onclick = () => post('disconnect');
+$('btnServo').onclick = () => post('servo_on');
+$('btnOvr').onclick = () => post('speed', {pct:Number($('ovr').value)});
+$('vacOn').onclick = () => post('vacuum', {on:true});
+$('vacOff').onclick = () => post('vacuum', {on:false});
+$('stop').onclick = () => post('stop');
+document.addEventListener('keydown', e => { if (e.key === 'Escape') post('stop'); });
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+# Doosan M1013 simulator (Mac, Docker, ROS 2)
+
+Simulates a Doosan M1013 on a Mac with Apple Silicon, then drives the real robot with the same code.
+
+* **ROS 2 Jazzy** + Doosan's official [doosan-robot2](https://github.com/doosan-robotics/doosan-robot2) driver, in Docker.
+* **MuJoCo** physics simulation (Doosan's `dsr_mujoco` package) with a Robotiq 2F-85 gripper.
+* **Doosan virtual controller** (emulator) in a second container, so the simulator runs the real controller software.
+* Windows (MuJoCo, RViz) appear in your browser at <http://localhost:6080/vnc.html>.
+
+Your program uses Doosan's Python API (`movej`, `movel`, ...). It talks to the emulator in simulation and to the real controller on the robot, with no code changes.
+
+## One-time setup
+
+1. Install [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/) and start it.
+2. In Docker Desktop: **Settings > General**, turn on **Use Rosetta for x86_64/amd64 emulation on Apple Silicon** (needed for Doosan's emulator).
+   **Settings > Resources**: give Docker at least 6 CPUs and 8 GB memory.
+3. In Terminal, in this folder:
+   ```bash
+   ./run.sh build
+   ```
+   The first build downloads and compiles everything and takes 15 to 30 minutes.
+
+## Simulation
+
+```bash
+./run.sh sim      # terminal 1: starts emulator + MuJoCo + RViz, opens the browser desktop
+./run.sh demo     # terminal 2: Doosan's pick-and-place demo
+./run.sh stop     # when done
+```
+
+## Brick pick-and-drop
+
+A suction tool on the flange picks a 20 x 10 x 8 cm brick from one table and drops it on another.
+
+```bash
+./run.sh brick    # terminal 1: builds the package, resets and starts the brick scene
+./run.sh pick     # terminal 2: runs the pick-and-drop task
+```
+
+* Task settings (positions, speeds, vacuum output): `ros2_ws/src/m1013_brick/config/brick_task.yaml`
+* Scene layout (tables, brick): `ros2_ws/src/m1013_brick/mujoco/brick_scene.xml`. Keep it in sync with `brick_task.yaml`.
+* Tool length is 150 mm in both `mujoco/suction_tool.xml` and `brick_task.yaml` (`tool_length_mm`). Change both together.
+* The brick stays on the drop table after a run; `./run.sh brick` resets the scene.
+* The same `brick_pick_drop.py` drives the real robot: start `./run.sh real <IP>`, then `./run.sh pick` (start with `speed_scale: 0.2`).
+
+## Real robot
+
+1. Connect your Mac to the robot controller with an Ethernet cable. Give the Mac's Ethernet port a fixed IP on the controller's network, for example `192.168.137.50`, subnet `255.255.255.0` (System Settings > Network > Ethernet > Details > TCP/IP > Manually).
+2. Check `ping 192.168.137.100` works (use your controller's IP if different).
+3. On the teach pendant, put the robot in a state that accepts external commands, and keep the emergency stop within reach.
+4. Run:
+   ```bash
+   ./run.sh real 192.168.137.100
+   ```
+
+If your controller runs software version **3.x**, rebuild once with `DRCF_VER=3 ./run.sh build` (the default build is for 2.x).
+
+## Control panel (live log + simple commands)
+
+A browser panel for watching and driving the robot by hand, for the simulator and the real robot. It is separate from the brick program.
+
+```bash
+./run.sh gui                    # opens http://localhost:8080
+./run.sh gui 192.168.137.100    # same, with your real controller's IP filled in
+```
+
+1. Pick **Simulator** or **Real robot** (and the IP), press **Test connection**, then **Connect**. Connect starts the Doosan driver; if one is already running (`./run.sh brick`, `./run.sh real`), the panel attaches to it instead.
+2. **Servo on / reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 1.
+3. **STOP** (or the Esc key) sends a quick stop. It does not replace the emergency stop.
+
+The **Command status** box shows every command with a countdown and ends in OK, FAILED or TIMEOUT. The **Live log** shows the controller's answers, the driver's output, ROS messages, alarms and state changes. Each session's log is saved in `ros2_ws/gui_logs/`.
+
+Real-robot speed limits (enforced by the panel): joints 20 deg/s, linear 50 mm/s, jog 10%. To change limits or timeouts, add options after the IP, for example `./run.sh gui 192.168.137.100 --real-joint-vel 30 --timeout 8` (see `python3 ros2_ws/tools/robot_gui/robot_gui.py --help` inside `./run.sh shell`).
+
+The first `./run.sh gui` after this update restarts the `ros` container once to open port 8080.
+
+## Folder layout
+
+| Path | What it is |
+|---|---|
+| `docker/` | Dockerfile and desktop start script |
+| `docker-compose.yml` | The `ros` container and the `emulator` container |
+| `run.sh` | Shortcuts for build / sim / demo / brick / pick / real / gui / shell / stop |
+| `ros2_ws/tools/robot_gui/` | The control panel (`./run.sh gui`) |
+| `ros2_ws/src/` | Your own ROS 2 packages (the brick pick-and-drop goes here) |
