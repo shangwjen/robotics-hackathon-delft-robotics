@@ -198,6 +198,8 @@ Run the synthetic replay regression with `docker compose run --rm --entrypoint p
 
 ### Brick pile inspector (Ubuntu)
 
+For step-by-step setup and usage, see [PILE-INSPECTOR-README.md](PILE-INSPECTOR-README.md).
+
 This separate local page captures one synchronized 3D amplitude/XYZ/confidence frame from the O3R head. It sends the amplitude image to OpenAI (default `gpt-6.2-sol`; override with `OPENAI_VISION_MODEL`) for proposed brick and obstacle outlines; raw depth stays on the computer. It saves `frame.npz`, the original amplitude image, the outlined image, a review image, and a JSON report in `data/pile/`, and offers a JSON download in the page. JSON includes a count and per-capture numbers for unverified visible proposals, pixel outlines, and median valid depth points in the O3R user frame (metres); these IDs are not tracked across captures. Image-space spacing and median interior XYZ are **not** verified physical clearance, a calibrated brick pose, or robot commands. Occlusions remain unknown.
 
 On Ubuntu with Python 3.10–3.13 and a compatible `ifm3dpy` wheel, from `brick-vision`:
