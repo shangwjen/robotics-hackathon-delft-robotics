@@ -76,6 +76,74 @@ Real-robot speed limits (enforced by the panel): joints 20 deg/s, linear 50 mm/s
 
 The first `./run.sh gui` after this update restarts the `ros` container once to open port 8080.
 
+## Quick start: control the simulator and the real robot from the panel
+
+One browser panel (http://localhost:8080) drives both the **simulator** (Doosan's emulator plus the MuJoCo view) and the **real M1013**. You switch between them inside the panel.
+
+> Real robot: **Linux laptop only.** From a Mac, the controller rejects the login (see [docs/LINUX.md](docs/LINUX.md)).
+> The in-panel switch is new and hasn't been tried on the emulator or the robot yet. If it misbehaves, use the two-terminal way (option B).
+
+### Once per laptop
+
+```bash
+git clone -b doosan-m1013 https://github.com/shangwjen/robotics-hackathon-delft-robotics.git
+cd robotics-hackathon-delft-robotics/doosan
+./run.sh build          # 15–30 min, needs internet
+./run.sh brick          # builds the brick scene once. Check MuJoCo at http://localhost:6080/vnc.html, then Ctrl+C
+./run.sh stop
+```
+The panel only shows the MuJoCo brick scene after `./run.sh brick` has built it once. Without that build, it starts Doosan's plain virtual driver with no MuJoCo view.
+
+For the real robot, also set the laptop's wired port to `192.168.137.51/24` with no gateway (see [docs/LINUX.md](docs/LINUX.md), step 4).
+
+Later, update with `git pull` in the `doosan` folder.
+
+### Option A: one terminal, switch inside the panel (recommended)
+
+| Terminal | Command | Leave it running? |
+|---|---|---|
+| 1 | `./run.sh gui 192.168.137.100` | Yes. Ctrl+C here closes the panel |
+
+This starts the ROS container and the emulator. The IP is the real controller's, and 192.168.137.100 is also the default if you leave it out. Open **http://localhost:8080**, and open **http://localhost:6080/vnc.html?autoconnect=1&resize=scale** to watch MuJoCo. Tick **RViz** before connecting if you want RViz too.
+
+**Simulator:**
+1. Tick **Simulator**, then press **Test connection**, then **Connect**.
+   ✅ The header shows Connected, Simulator and STANDBY, and MuJoCo shows the brick scene.
+2. Move, jog and vacuum as you like. Simulator speed limits are higher.
+
+**Switch to the real robot:**
+1. Check the safety list: e-stop in reach, nobody near the arm, pendant allows external control.
+2. Tick **Real robot**, check the IP (192.168.137.100), then press **Test connection**.
+   ✅ Port 12345 is open.
+3. Press **Switch to real robot** and confirm. The panel stops any motion and every simulator process, then logs in to the controller. Logging in takes up to 60 s.
+   ✅ The header shows Connected, REAL ROBOT and a state.
+4. If the state is SAFE_OFF or SAFE_STOP, press **Servo on / reset**. ✅ The state goes to STANDBY.
+5. First move: tick **Relative**, set J1 = **5**, Speed **10**, then press **Move**. Don't use **Home values** first.
+
+**Back to the simulator:** tick **Simulator**, then press **Switch to simulator**.
+
+### Option B: two terminals, the simulator with the brick program
+
+Use this to run the full pick-and-drop in the simulator, or if switching in the panel gives trouble.
+
+| Terminal | Command | What it does |
+|---|---|---|
+| 1 | `./run.sh brick` | Emulator, MuJoCo and RViz with the brick scene (restarts the emulator so it starts clean). Leave it running |
+| 2 | `./run.sh gui` | Panel only. Pick **Simulator**, then **Connect**. It attaches to terminal 1 |
+| 3 (optional) | `./run.sh pick` | Runs the full brick pick-and-drop. Watch it in the panel's log |
+
+For the real robot this way, close everything (`./run.sh stop`), then run `./run.sh gui 192.168.137.100`, pick **Real robot**, and press **Connect**.
+
+### Useful extras
+
+| Command | When |
+|---|---|
+| `./run.sh status` | In another terminal: joint angles and state, without the panel |
+| `./run.sh real 192.168.137.100` | Start only the real-robot driver from the command line, to see its raw output |
+| `./run.sh stop` | Stop everything (panel, drivers, simulator, emulator) |
+
+**STOP** in the panel (or the **Esc** key) halts motion. The pendant's **e-stop** always wins. Each panel session's log is saved in `ros2_ws/gui_logs/`.
+
 ## Folder layout
 
 | Path | What it is |
