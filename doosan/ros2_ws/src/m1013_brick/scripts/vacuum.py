@@ -13,7 +13,8 @@ import rclpy
 from std_msgs.msg import Bool
 from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, SetCtrlBoxDigitalOutput
 
-NS = '/dsr01'
+from robot_config import NS
+
 IO_INDEX = 12
 ON_VALUE = 1
 

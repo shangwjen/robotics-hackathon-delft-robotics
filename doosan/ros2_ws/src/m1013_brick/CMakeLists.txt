@@ -26,7 +26,10 @@ install(TARGETS m1013_suction_plugin
 install(DIRECTORY launch config mujoco DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/brick_pick_drop.py scripts/io_suction_bridge.py scripts/move_to_a.py
   scripts/move_to_a_moveit.py
-  scripts/move_to_b_moveit.py scripts/vacuum.py
+  scripts/move_to_b_moveit.py
+  scripts/brick_pattern.py
   DESTINATION lib/${PROJECT_NAME})
+# Python modules imported by the scripts above (not runnable on their own)
+install(FILES scripts/robot_config.py scripts/robot_motion.py scripts/vacuum.py DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

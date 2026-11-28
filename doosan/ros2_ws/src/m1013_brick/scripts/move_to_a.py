@@ -12,8 +12,7 @@ import sys
 import rclpy
 from rclpy.utilities import remove_ros_args
 
-ROBOT_ID = "dsr01"
-ROBOT_MODEL = "m1013"
+from robot_config import ROBOT_ID, ROBOT_MODEL, TOOL_LENGTH_MM
 
 import DR_init  # noqa: E402  (Doosan's API must be configured before DSR_ROBOT2 is imported)
 DR_init.__dsr__id = ROBOT_ID
@@ -21,7 +20,6 @@ DR_init.__dsr__model = ROBOT_MODEL
 
 # Middle of the table: [-0.685, -0.022, 0.702]
 POINT_A_MM = [-500.0, -350.0, 400.0]   # cup x, y, z: 200 mm above the brick top (380 mm)
-TOOL_LENGTH_MM = 150.0                # flange to cup face (same as config/brick_task.yaml)
 TOOL_YAW_DEG = 0.0
 JOINT_VEL_DEG_S = 5.0
 JOINT_ACC_DEG_S2 = 5.0
