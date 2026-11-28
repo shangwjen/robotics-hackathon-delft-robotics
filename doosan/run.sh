@@ -53,6 +53,54 @@ case "${1:-}" in
       mode:=virtual host:=emulator port:=12345 model:=m1013 \
       gripper:=2f85 scene_path:=demo/slope_demo_scene.xml "${@:2}"
     ;;
+  brick-gui)
+    docker compose --profile sim up -d
+
+    # Reset the existing simulator and virtual controller.
+    docker compose exec -T ros pkill -f "ros2 launch" 2>/dev/null || true
+    sleep 3
+    docker compose exec -T ros pkill -f \
+      "ros2_control_node|mujoco_bridge|robot_state_publisher|rviz2|spawner|io_suction_bridge|brick_pick_drop" \
+      2>/dev/null || true
+    docker compose restart emulator
+
+    echo "Waiting for the virtual controller..."
+    ready=false
+    for i in $(seq 1 90); do
+      if docker compose exec -T ros bash -c \
+        'timeout 1 bash -c "</dev/tcp/emulator/12345"' 2>/dev/null; then
+        ready=true
+        break
+      fi
+      sleep 1
+    done
+
+    if [ "$ready" != true ]; then
+      echo "Error: virtual controller did not start." >&2
+      exit 1
+    fi
+
+    sleep 5
+    in_ros "cd /ros2_ws && colcon build --symlink-install --packages-select m1013_brick"
+    open_desktop
+    echo "Control panel: http://localhost:8080"
+
+    docker compose exec -it ros bash -c "$ROS_ENV;"'
+      set -e
+      source /ros2_ws/install/setup.bash
+
+      python3 /ros2_ws/tools/robot_gui/robot_gui.py --bind 0.0.0.0 &
+      gui_pid=$!
+
+      cleanup() {
+        kill "$gui_pid" 2>/dev/null || true
+        wait "$gui_pid" 2>/dev/null || true
+      }
+      trap cleanup EXIT
+
+      ros2 launch m1013_brick sim.launch.py host:=emulator "$@"
+    ' _ "${@:2}"
+    ;;
   demo)
     in_ros ros2 run dsr_example slope_demo
     ;;
