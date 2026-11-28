@@ -1,0 +1,10 @@
+{
+  "estimate": true,
+  "note": "ROUGH ESTIMATE from the iPhone scan (Scaniverse 2026-11-28 21:32) cross-checked with photo IMG_6221 (cup positions agree to <1 mm after scaling). Camera = receiver lens of the O3R222, ~5 mm accuracy in position. ASSUMED: (1) cups and camera look along flange +X (rotation about the flange axis is not visible in a scan - check with one pendant reading); (2) camera 'up' (O3R Z) toward the cable end of the head; (3) flange face 60 +/- 15 mm before the cup group. Replace with calibrate_wrist.py output.",
+  "mount": "eye_in_hand",
+  "method": "scan-estimate",
+  "camera_frame": "O3R user frame (extrinsicHeadToUser = all zeros), X viewing direction, Y left, Z up",
+  "posx": [11.7, 42.4, 176.7, -90.0, 90.0, 90.0],
+  "residual_mm": null,
+  "n_samples": 0
+}
