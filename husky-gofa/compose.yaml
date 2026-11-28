@@ -17,5 +17,8 @@ services:
       - VNC_PORT=5900
       - SIM_DISPLAY=${SIM_DISPLAY:-:100}
       - SIM_SCREEN=${SIM_SCREEN:-1920x1080x24}
+      - BRICK_SCENE=${BRICK_SCENE:-paving}
+      - BRICK_LAYOUT=${BRICK_LAYOUT:-}
+      - BRICK_SCENARIO=${BRICK_SCENARIO:-}
     volumes:
       - ./examples:/root/examples

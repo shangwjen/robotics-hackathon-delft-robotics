@@ -1,0 +1,10 @@
+# Simulation exercise only. Set BRICK_SCENARIO=empty to load the empty fixtures.
+# Representative portions of the same paved side, near both end courses.
+placed_slots: [R00C00, R00C01, R00C03, R01C01, R01C02, R01C03, R02C00, R02C01,
+               R23C01, R24C00, R24C02, R24C03, R25C01, R25C03]
+# Pallet poses are in brick_layout. Layer 0 rests on the deck.
+pallet_bricks:
+  - {brick_type: rectangle, xy_m: [0.38, -0.36], yaw_deg: 0, layer: 0}
+  - {brick_type: square, xy_m: [0.63, -0.36], yaw_deg: 0, layer: 0}
+  - {brick_type: rectangle, xy_m: [0.84, -0.36], yaw_deg: 90, layer: 0}
+  - {brick_type: rectangle, xy_m: [0.84, -0.36], yaw_deg: 90, layer: 1}

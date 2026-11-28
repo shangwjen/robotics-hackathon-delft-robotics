@@ -1,0 +1,6 @@
+# Three complete layers. The deck and brick dimensions come from brick_layout.yaml.
+pallet_grid:
+  layers: 3
+  rows: 7
+  columns: [rectangle, rectangle, rectangle, rectangle, rectangle, square, square]
+  gap_m: 0.006

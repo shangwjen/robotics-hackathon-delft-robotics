@@ -7,6 +7,18 @@ source /opt/ros/humble/setup.bash
 NS=a200_0000
 SETUP=/root/clearpath
 export DISPLAY="${SIM_DISPLAY:-:100}"
+BRICK_SCENE=${BRICK_SCENE:-paving}
+case "$BRICK_SCENE" in
+  paving)
+    export BRICK_LAYOUT="${BRICK_LAYOUT:-/opt/kit/config/brick_layout.yaml}"
+    export BRICK_SCENARIO="${BRICK_SCENARIO:-/opt/kit/config/brick_full_pallet.yaml}"
+    if [ "$BRICK_SCENARIO" = empty ]; then unset BRICK_SCENARIO; fi
+    export GAZEBO_WORLD=sidewalk ;;
+  tabletop)
+    unset BRICK_LAYOUT BRICK_SCENARIO
+    export GAZEBO_WORLD=warehouse ;;
+  *) echo "Unknown BRICK_SCENE: $BRICK_SCENE" >&2; exit 2 ;;
+esac
 
 # Clearpath writes its generated files next to robot.yaml, so it lives in a writable folder.
 mkdir -p "$SETUP"
@@ -17,7 +29,7 @@ sleep 2
 # Without a GPU in the container, Gazebo and RViz draw with Mesa's software renderer.
 [ -e /dev/dri ] || [ -n "$NVIDIA_VISIBLE_DEVICES" ] || export LIBGL_ALWAYS_SOFTWARE=1
 
-ros2 launch clearpath_gz simulation.launch.py setup_path:="$SETUP" > /tmp/gazebo.log 2>&1 &
+ros2 launch clearpath_gz simulation.launch.py setup_path:="$SETUP" world:="$GAZEBO_WORLD" > /tmp/gazebo.log 2>&1 &
 GZ=$!
 
 CM=/$NS/controller_manager
@@ -41,23 +53,34 @@ active arm_0_joint_trajectory_controller || ros2 run controller_manager spawner 
 ros2 launch /opt/kit/launch/moveit.launch.py setup_path:="$SETUP" namespace:=$NS > /tmp/moveit.log 2>&1 &
 MOVEIT=$!
 ros2 run ros_gz_bridge parameter_bridge \
-  '/world/warehouse/pose/info@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V' \
-  '/world/warehouse/stats@ros_gz_interfaces/msg/WorldStatistics[ignition.msgs.WorldStatistics' \
-  '/world/warehouse/create@ros_gz_interfaces/srv/SpawnEntity' \
-  '/world/warehouse/remove@ros_gz_interfaces/srv/DeleteEntity' \
+  "/world/$GAZEBO_WORLD/pose/info@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V" \
+  "/world/$GAZEBO_WORLD/stats@ros_gz_interfaces/msg/WorldStatistics[ignition.msgs.WorldStatistics" \
+  "/world/$GAZEBO_WORLD/create@ros_gz_interfaces/srv/SpawnEntity" \
+  "/world/$GAZEBO_WORLD/remove@ros_gz_interfaces/srv/DeleteEntity" \
   '/a200_0000/wrist_camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image' \
   '/a200_0000/wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo' \
   > /tmp/scene-bridge.log 2>&1 &
 BRIDGE=$!
-python3 /opt/kit/pick_and_place/scene_manager.py > /tmp/scene.log 2>&1 &
+TF_REMAPS=(-r /tf:=/$NS/tf -r /tf_static:=/$NS/tf_static)
+python3 /opt/kit/pick_and_place/scene_manager.py --ros-args -p use_sim_time:=true \
+  "${TF_REMAPS[@]}" > /tmp/scene.log 2>&1 &
 SCENE=$!
-python3 /opt/kit/pick_and_place/wrist_camera_detector.py --ros-args -p use_sim_time:=true \
-  -r /tf:=/$NS/tf -r /tf_static:=/$NS/tf_static \
-  > /tmp/perception.log 2>&1 &
-DETECTOR=$!
+if [ "$BRICK_SCENE" = paving ]; then
+  python3 /opt/kit/pick_and_place/paving_camera.py --ros-args -r __ns:=/$NS \
+    -p use_sim_time:=true -p wait_for_sim_scene:=true "${TF_REMAPS[@]}" \
+    > /tmp/perception.log 2>&1 &
+  DETECTOR=$!
+  python3 /opt/kit/pick_and_place/brick_state.py --ros-args -r __ns:=/$NS \
+    -p use_sim_time:=true -p wait_for_sim_scene:=true > /tmp/brick-state.log 2>&1 &
+  SCENE_PROCESSES=("$DETECTOR" "$!")
+else
+  python3 /opt/kit/pick_and_place/wrist_camera_detector.py --ros-args -p use_sim_time:=true \
+    "${TF_REMAPS[@]}" > /tmp/perception.log 2>&1 &
+  SCENE_PROCESSES=("$!")
+fi
 
 cleanup() {
-  for pid in "$DETECTOR" "$SCENE" "$BRIDGE" "$MOVEIT" "$GZ"; do
+  for pid in "${SCENE_PROCESSES[@]}" "$SCENE" "$BRIDGE" "$MOVEIT" "$GZ"; do
     kill "$pid" 2>/dev/null || true
   done
 }
@@ -65,20 +88,23 @@ trap cleanup EXIT
 
 echo "waiting for the Gazebo and MoveIt scene"
 until grep -q "pick-and-place scene synchronized" /tmp/scene.log; do
-  for pid in "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE" "$DETECTOR"; do
+  for pid in "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE" "${SCENE_PROCESSES[@]}"; do
     kill -0 "$pid" 2>/dev/null || {
-      echo "simulation startup failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log, /tmp/scene-bridge.log and /tmp/perception.log"
+      echo "simulation startup failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log, /tmp/scene-bridge.log, /tmp/perception.log and /tmp/brick-state.log"
       exit 1
     }
   done
   sleep 2
 done
+if [ "$BRICK_SCENE" = paving ]; then
+  python3 /opt/kit/tools/add_brick_rviz_display.py "$NS"
+fi
 ros2 launch clearpath_viz view_moveit.launch.py namespace:=$NS use_sim_time:=True > /tmp/rviz.log 2>&1 &
 
 echo "simulation up: http://localhost:${NOVNC_PORT:-6080}/vnc.html"
-if wait -n "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE" "$DETECTOR"; then
+if wait -n "$GZ" "$MOVEIT" "$BRIDGE" "$SCENE" "${SCENE_PROCESSES[@]}"; then
   echo "simulation or scene process exited; stopping"
 else
-  echo "simulation or perception process failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log, /tmp/scene-bridge.log and /tmp/perception.log"
+  echo "simulation or perception process failed; see /tmp/gazebo.log, /tmp/moveit.log, /tmp/scene.log, /tmp/scene-bridge.log, /tmp/perception.log and /tmp/brick-state.log"
   exit 1
 fi

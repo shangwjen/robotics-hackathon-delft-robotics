@@ -1,0 +1,20 @@
+revision: paving_herringbone_v3_provisional
+frame_id: brick_layout
+# Inside corner at the top of the bedding, at the pallet end of the paved strip.
+# Layout +Y runs away from the pallet and +X runs from the paved side into the bed.
+gazebo_origin_m: [-1.20, 1.45, 0.045]
+columns: 24
+rows: 26
+# Shift the BS M013a repeat to match the photographed opposite-end border joints.
+herringbone_phase: 3
+joint_m: 0.00035
+rail_width_m: 0.065
+rail_top_m: 0.12
+brick_types:
+  rectangle: [0.20, 0.10, 0.08]
+  square: [0.10, 0.10, 0.08]
+pallet:
+  center_xy_m: [0.78, -0.475]
+  size_xy_m: [1.26, 0.78]
+  deck_height_m: 0.15
+  survey_layers: 4

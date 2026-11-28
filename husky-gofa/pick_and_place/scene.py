@@ -6,6 +6,7 @@ MoveIt before running a pick-and-place task.
 """
 
 from dataclasses import dataclass
+from math import prod
 import xml.etree.ElementTree as ET
 
 
@@ -87,28 +88,34 @@ def _box_link(model, boxes, color):
 
 def table_sdf():
     """Return a static table model; each collision box matches its visual."""
+    return static_sdf(TABLE_NAME, TABLE_ORIGIN, TABLE_BOXES, "0.55 0.38 0.22 1")
+
+
+def static_sdf(name, origin, boxes, color, yaw=0.0):
     sdf = ET.Element("sdf", version="1.7")
-    model = ET.SubElement(sdf, "model", name=TABLE_NAME)
+    model = ET.SubElement(sdf, "model", name=name)
     ET.SubElement(model, "static").text = "true"
-    ET.SubElement(model, "pose").text = f"{_vector(TABLE_ORIGIN)} 0 0 0"
-    _box_link(model, TABLE_BOXES, "0.55 0.38 0.22 1")
+    ET.SubElement(model, "pose").text = f"{_vector(origin)} 0 0 {yaw}"
+    _box_link(model, boxes, color)
     return ET.tostring(sdf, encoding="unicode")
 
 
-def brick_sdf(name=BRICK_NAME, origin=BRICK_ORIGIN, yaw=0.0, color=BRICK_COLORS[0]):
+def brick_sdf(name=BRICK_NAME, origin=BRICK_ORIGIN, yaw=0.0, color=BRICK_COLORS[0],
+              size=BRICK_BOX.size):
     """Return a dynamic brick with a box inertia and collision geometry."""
     sdf = ET.Element("sdf", version="1.7")
     model = ET.SubElement(sdf, "model", name=name)
     ET.SubElement(model, "pose").text = f"{_vector(origin)} 0 0 {yaw}"
-    link = _box_link(model, (BRICK_BOX,), color)
+    link = _box_link(model, (Box("brick", size, BRICK_BOX.center),), color)
     inertial = ET.SubElement(link, "inertial")
-    ET.SubElement(inertial, "mass").text = str(BRICK_MASS)
+    mass = BRICK_MASS * prod(size) / prod(BRICK_BOX.size)
+    ET.SubElement(inertial, "mass").text = str(mass)
     inertia = ET.SubElement(inertial, "inertia")
-    x, y, z = BRICK_BOX.size
+    x, y, z = size
     for tag, value in (
-        ("ixx", BRICK_MASS * (y * y + z * z) / 12),
-        ("iyy", BRICK_MASS * (x * x + z * z) / 12),
-        ("izz", BRICK_MASS * (x * x + y * y) / 12),
+        ("ixx", mass * (y * y + z * z) / 12),
+        ("iyy", mass * (x * x + z * z) / 12),
+        ("izz", mass * (x * x + y * y) / 12),
         ("ixy", 0.0), ("ixz", 0.0), ("iyz", 0.0),
     ):
         ET.SubElement(inertia, tag).text = str(value)

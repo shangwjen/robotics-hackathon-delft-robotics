@@ -22,7 +22,99 @@ needed. If the larger desktop does not fit in your browser, select *Local Scalin
 
 Stop with `docker compose down`.
 
-## Table and brick
+## Paving workcell
+
+The default Gazebo scene places the purple frame, bedding, and loaded pallet on an outdoor
+sidewalk with a curb, marked road, building façades, and street trees. The complete
+Fischgrät (herringbone) layout in `config/brick_layout.yaml` is the goal. The rectangular
+field follows the BS M013a repeat documented in the [organizer’s laying-pattern reference](https://github.com/ctrl-rwth/ctrl-hackathon-2026/tree/main/paving-the-way/laying-patterns).
+The workcell uses straight borders and square infill where the repeat meets those borders.
+The `brick_layout` origin is the inside corner at the top of the bedding at the pallet end
+of the paved strip. +Y runs away from the pallet and +X runs across the bed from the paved
+side. The herringbone is shifted to align the vertical paver and square infill at the
+opposite end. The pallet runs parallel to the end rail, offset toward the paved side.
+Its dimensions, the 20 mm rail clearance, and the frame dimensions are photo-based estimates.
+The plan generates footprints with stable `RxxCyy` IDs within this layout revision.
+Nominal brick sizes are 200 × 100 × 80 mm and 100 × 100 × 80 mm. With a 0.35 mm joint,
+the fitted reference uses 200.117 mm and 99.883 mm sides so the repeat closes. Measure the
+real frame and brick tolerances before using the plan for physical placement.
+
+Start with a partially paved test scene and a few pallet bricks, including a two-brick stack:
+
+```bash
+BRICK_SCENARIO=/opt/kit/config/brick_demo.yaml docker compose up --build -d
+```
+
+The default scenario, `config/brick_full_pallet.yaml`, starts with bare bedding and a full
+pallet of 147 dynamic bricks in three layers. `BRICK_SCENARIO=empty` starts with an empty
+pallet. Edit a scenario to vary stock or prefill paving slots. Prefilled pavers are fixed.
+Reset restores the chosen inventory and clears camera observations. The layout and scene
+paths refer to files inside the container. `BRICK_SCENE=tabletop docker compose up --build -d`
+selects the original demo.
+
+### Switch the brick view
+
+The simulation opens in **as-performed** mode. With Gazebo running and unpaused, switch both
+Gazebo and RViz from your terminal:
+
+```bash
+docker exec husky-gofa brick-view planned
+docker exec husky-gofa brick-view performed
+```
+
+The same switch is available from `/root/examples`, alongside `drive_and_reach.py`. Run
+`python3 /root/examples/brick_view.py planned` inside the container, or call the function from
+the main loop of a script that owns its ROS node:
+
+```python
+from brick_view import set_brick_view
+
+set_brick_view(node, "planned")
+set_brick_view(node, "performed")
+```
+
+The function waits for the simulator to confirm the switch. It raises an error if the
+service is unavailable, times out, or refuses the change.
+
+**As-planned** shows the full target in blue. In Gazebo, the blue tiles sit over the physical
+scene as a visual aid. **As-performed** shows the physical Gazebo scene and the latest
+camera observations in RViz. Green outlines mark observed bricks and orange outlines mark
+misaligned paving. The switch preserves the wrist image, physics, and MoveIt collision scene.
+
+The default RViz configuration includes the **Brick layout** display. In a custom RViz
+configuration, add a **MarkerArray** display on `/a200_0000/brick_view_markers`. This display
+switches with Gazebo. `/a200_0000/brick_plan_markers` remains available as a plan-only display.
+
+### Camera state
+
+The paving camera node consumes the wrist image, calibration, and timestamped TF. In Gazebo,
+the scene manager supplies the layout transform. On the real robot, register `brick_layout`
+against the actual frame and run `paving_camera.py` and `brick_state.py` in the robot namespace.
+Both nodes use the same layout revision and resolve the wrist camera topic names relative to
+their namespace. Remap TF topics to match the robot if needed.
+
+`/a200_0000/brick_state` publishes a latest-state `std_msgs/msg/String` containing JSON.
+It contains `layout_revision`, `frame_id`, `published_ns`, `survey_ns`, and the slot map.
+Each slot has `status` (`occupied`, `empty`, `misaligned`, or `unknown`), `observed_ns`, and
+`pose` when a full brick footprint could be fitted. `visible_slot_ids` lists footprints
+whose projection falls inside the latest image. `pallet` includes current `visible_count`
+and `visible_track_ids`, recent measured `tracks`, and image coverage flags. A null count
+means that the pallet has not recently been in view. A visible count measures detectable
+tops. It can undercount stock in stacks, under occlusion, or with merged contours.
+
+Use a parked, overhead wrist view for the first survey. The RGB estimator uses provisional
+appearance thresholds for the bedding and paving, leaves ambiguous or stale observations
+unknown, and tests flat pallet tops against the configured layer heights. Validate the
+thresholds, survey poses, and clearance in the live simulation before acting on the state.
+The state is kept in memory. Record the state, images, calibration, and TF with rosbag2 if
+you need to replay a survey. Diagnostic logs are `/tmp/perception.log` and `/tmp/brick-state.log`.
+To view a snapshot while the simulation is running:
+
+```bash
+docker exec husky-gofa bash -lc 'source /opt/ros/humble/setup.bash; ros2 topic echo --once --qos-durability transient_local /a200_0000/brick_state'
+```
+
+## Tabletop demo (`BRICK_SCENE=tabletop`)
 
 The simulation starts with a 1.5 x 1 x 1 m table and three 0.20 x 0.10 x 0.08 m dynamic gray
 bricks with different yaw angles. They appear in Gazebo and in RViz's MotionPlanning planning
@@ -65,6 +157,10 @@ Inside the container:
 docker exec -it husky-gofa bash
 python3 /root/examples/drive_and_reach.py     # drives 0.8 m, then moves the arm
 ```
+
+The `move_to_pose.py` example is at `/opt/kit/pick_and_place/move_to_pose.py`. Its default
+targets use the tabletop setup. For paving, pass target coordinates in `arm_0_base_link`
+for the current robot position and verify reachability before executing.
 
 From ROS 2 Humble on your laptop, set `ROS_LOCALHOST_ONLY=1` first (the simulation keeps its
 traffic on loopback):

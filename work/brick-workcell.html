@@ -1,0 +1,258 @@
+<section id="brick-workcell" data-view="angled">
+  <style>
+    #brick-workcell { display: grid; gap: calc(var(--font-size-base) * .7); }
+    #brick-workcell .brick-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--font-size-base) * 1.2); }
+    #brick-workcell figure { min-width: 0; margin: 0; }
+    #brick-workcell figcaption { display: grid; gap: calc(var(--font-size-base) * .2); }
+    #brick-workcell svg { display: block; width: 100%; height: auto; }
+    #brick-workcell .brick-legend { display: flex; flex-wrap: wrap; gap: .5em 1.2em; }
+    #brick-workcell .brick-legend span { display: inline-flex; align-items: center; gap: .4em; }
+    #brick-workcell .brick-detail { display: flex; flex-wrap: wrap; gap: .8em 2.2em; align-items: flex-start; }
+    #brick-workcell .brick-detail figure { display: grid; gap: .35em; max-width: 100%; }
+    #brick-workcell .brick-detail svg { width: 12em; max-width: 100%; }
+    #brick-workcell .brick-outline { fill: var(--paver); stroke: var(--joint); stroke-width: 1; }
+    #brick-workcell .brick-dimension { fill: none; stroke: var(--foreground); stroke-width: 1; }
+    #brick-workcell .brick-key { display: inline-block; width: .9em; height: .7em; border: 1px solid var(--joint); border-radius: 1px; }
+    #brick-workcell {
+      --joint: color-mix(in srgb, var(--foreground) 44%, var(--background));
+      --paver: light-dark(#d4d1c9, #b6b4ab);
+      --stock: light-dark(#a9a8a1, #969591);
+      --bedding: light-dark(#4c4b4d, #3d3c3e);
+      --purple-rail: light-dark(#724ba0, #9a70c0);
+      --pallet: light-dark(#a38162, #97745a);
+    }
+    #brick-workcell .rail { background: var(--purple-rail); }
+    #brick-workcell .stock { background: var(--stock); }
+    #brick-workcell .paver { background: var(--paver); }
+    #brick-workcell .inferred { background: repeating-linear-gradient(135deg, var(--paver) 0 2px, var(--joint) 2px 3px, var(--paver) 3px 5px); }
+    @media (max-width: 570px) { #brick-workcell .brick-panels { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+  <div class="viz-row" aria-label="View angle">
+    <button type="button" class="btn btn-primary" data-camera="angled" aria-pressed="true">Oblique view</button>
+    <button type="button" class="btn" data-camera="plan" aria-pressed="false">Top view</button>
+  </div>
+  <div class="brick-panels">
+    <figure>
+      <figcaption><h2>As photographed</h2><span class="text-small text-muted">Partially paved</span></figcaption>
+      <svg data-scene="observed" role="img" aria-label="The purple frame contains an unfinished strip of interlocking light gray pavers and an exposed dark bedding surface. A timber pallet holds several layers of gray stock bricks outside the far edge."></svg>
+    </figure>
+    <figure>
+      <figcaption><h2>As planned</h2><span class="text-small text-muted">Full paving inside the frame</span></figcaption>
+      <svg data-scene="planned" role="img" aria-label="The purple frame is completely filled with light gray pavers in a repeating L pattern, with straight edge courses and square infill pieces. The stock pallet is shown outside the far edge for reference."></svg>
+    </figure>
+  </div>
+  <div class="brick-legend text-small text-muted" aria-label="Model legend">
+    <span><i class="brick-key rail" aria-hidden="true"></i>Purple frame</span>
+    <span><i class="brick-key stock" aria-hidden="true"></i>Storage pallet</span>
+    <span><i class="brick-key paver" aria-hidden="true"></i>Light gray paving</span>
+    <span><i class="brick-key inferred" aria-hidden="true"></i>Paving inferred in obstructed areas</span>
+  </div>
+  <hr>
+  <div class="brick-detail">
+    <figure>
+      <figcaption><h3>L repeat and square infill</h3></figcaption>
+      <svg viewBox="0 0 180 84" role="img" aria-label="Two rectangular pavers meet at a right angle to form an L. A square paver is shown separately at the same scale.">
+        <rect class="brick-outline" x="2" y="2" width="78" height="39" rx="1.3"/>
+        <rect class="brick-outline" x="82" y="2" width="39" height="78" rx="1.3"/>
+        <rect class="brick-outline" x="139" y="2" width="39" height="39" rx="1.3"/>
+      </svg>
+      <span class="text-small text-muted">20 × 10 cm rectangles · 10 × 10 cm squares · 8 cm tall</span>
+    </figure>
+    <figure>
+      <figcaption><h3>Joint close-up</h3></figcaption>
+      <svg viewBox="0 0 180 84" role="img" aria-label="Enlarged gap between two neighboring pavers with dimension marks at their edges.">
+        <rect class="brick-outline" x="2" y="2" width="78" height="48" rx="1.3"/>
+        <rect class="brick-outline" x="100" y="2" width="78" height="48" rx="1.3"/>
+        <path class="brick-dimension" d="M80 57V75M100 57V75M80 66H100M84 63L80 66L84 69M96 63L100 66L96 69"/>
+      </svg>
+      <span class="text-small text-muted">0.30–0.40 mm target · seams enlarged for visibility</span>
+    </figure>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById('brick-workcell');
+      const across = 24;
+      const deep = 26;
+      const rail = .65;
+      // One plan module represents a nominal 10 cm. Drawing seams are enlarged.
+      const brickHeight = .8;
+      const plannedPaving = [];
+
+      function addPaver(x, y, width, depth, edge = '') {
+        plannedPaving.push({ x, y, width, depth, edge });
+      }
+
+      for (let y = 0; y < deep; y += 2) {
+        addPaver(0, y, 1, 2, 'left');
+        addPaver(across - 1, y, 1, 2, 'right');
+      }
+      for (let x = 1; x < across - 1; x += 2) {
+        addPaver(x, 0, 2, 1, 'far');
+        addPaver(x, deep - 1, 2, 1, 'near');
+      }
+      // The close-up fixes the phase of the L repeat at the near-right corner.
+      // u and v increase leftward and away from that corner inside the edge courses.
+      for (let v = -1; v < deep - 2; v++) {
+        for (let u = -1; u < across - 2; u++) {
+          const phase = ((u + v) % 4 + 4) % 4;
+          if (phase !== 0 && phase !== 2) continue;
+          const startU = Math.max(0, u);
+          const endU = Math.min(across - 2, u + (phase === 2 ? 2 : 1));
+          const startV = Math.max(0, v);
+          const endV = Math.min(deep - 2, v + (phase === 0 ? 2 : 1));
+          if (endU <= startU || endV <= startV) continue;
+          addPaver(across - 1 - endU, deep - 1 - endV, endU - startU, endV - startV);
+        }
+      }
+
+      const frontierFromNearEdge = [19,19,17,17,17,16,16,15,15,15,14,15,15,14,14,14,13,13,13,13,13,13,13,13];
+      function visibleInSurvey({ x, y, width, depth, edge }) {
+        if (edge === 'left') return y === 0;
+        if (edge === 'right' || edge === 'far') return true;
+        if (edge === 'near') return x >= 15;
+        return Array.from({ length: depth }, (_, offset) => deep - 2 - (y + offset))
+          .every(row => x + width / 2 >= frontierFromNearEdge[row]);
+      }
+
+      const shade = (base, amount) => {
+        const neighbor = amount < 0 ? '#17161a' : '#f8f5f0';
+        return `color-mix(in srgb, ${base}, ${neighbor} ${Math.abs(amount)}%)`;
+      };
+      const color = (name) => `var(--${name})`;
+      const n = (value) => Number(value.toFixed(3));
+      const inset = .028;
+      const stackingOrder = (a, b) => (a.y + a.depth + .3 * (a.x + a.width)) - (b.y + b.depth + .3 * (b.x + b.width));
+      const noise = (x, y) => ((17*x + 11*y + 5*x*y) % 13) - 6;
+
+      function render(svg, state, view) {
+        const orthographic = view === 'plan';
+        const project = orthographic ? (x, y) => [x, y] : (x, y, z = 0) => [x - .32*y, .17*x + .66*y - .94*z];
+        const bounds = [[-.95,-9.8,0],[24.95,-9.8,0],[-.95,26.95,0],[24.95,26.95,0],[9,-9.8,3.7],[24.95,-9.8,3.7]];
+        const projected = bounds.map(point => project(...point));
+        const px = projected.map(point => point[0]);
+        const py = projected.map(point => point[1]);
+        const gutter = .55;
+        const minX = Math.min(...px) - gutter;
+        const minY = Math.min(...py) - gutter;
+        svg.setAttribute('viewBox', [minX, minY, Math.max(...px) - minX + gutter, Math.max(...py) - minY + gutter].map(n).join(' '));
+
+        const drawing = [];
+        const hatchId = `brick-hidden-${state}`;
+        drawing.push(`<defs><pattern id="${hatchId}" patternUnits="userSpaceOnUse" width=".32" height=".32" patternTransform="rotate(37)"><path d="M0 0V.32" fill="none" stroke="var(--joint)" stroke-width=".055" opacity=".55"/></pattern></defs>`);
+
+        function polygon(points, fill, stroke = 'none', strokeWidth = 0) {
+          const xy = points.map(point => project(...point).map(n).join(',')).join(' ');
+          drawing.push(`<polygon points="${xy}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linejoin="round"/>`);
+        }
+
+        function box(x, y, width, depth, z, height, surface, { edge = 'var(--joint)', hatched = false } = {}) {
+          const right = x + width;
+          const near = y + depth;
+          const top = z + height;
+          const topFace = [[x,y,top],[right,y,top],[right,near,top],[x,near,top]];
+          if (!orthographic && height) {
+            polygon([[right,y,top],[right,near,top],[right,near,z],[right,y,z]], shade(surface, -24), edge, .03);
+            polygon([[x,near,top],[right,near,top],[right,near,z],[x,near,z]], shade(surface, -32), edge, .03);
+          }
+          polygon(topFace, surface, edge, .034);
+          if (hatched) polygon(topFace, `url(#${hatchId})`);
+        }
+
+        // Wooden deck boards and runners. Stock positions represent the visible stepped stack.
+        const pallet = { x: 9.55, y: -8.1, width: 12.65, depth: 7.18 };
+        for (const offset of [.18, 5.85, 11.65]) {
+          box(pallet.x + offset, pallet.y, .73, pallet.depth, 0, .26, shade(color('pallet'), -18));
+        }
+        for (let i = 0; i < 5; i++) {
+          box(pallet.x, pallet.y + i * 1.455, pallet.width, 1.32, .26, .15, color('pallet'));
+        }
+
+        const stock = [];
+        for (let x = 0; x < 12; x++) {
+          for (let y = 0; y < 7; y += x < 2 ? 1 : 2) {
+            const square = x < 2 || y === 6;
+            const layers = x < 2 ? 2 + Number((x + 2*y) % 4 === 0)
+              : 1 + Number(y < 6) + Number(x >= 3 && x <= 8 && y < 4) + Number(x >= 4 && x <= 6 && y === 0);
+            stock.push({x: pallet.x + .27 + x, y: pallet.y + .075 + y, width: .96, depth: square ? .96 : 1.95, layers});
+          }
+        }
+        stock.sort(stackingOrder);
+        for (const item of stock) {
+          for (let layer = 0; layer < item.layers; layer++) {
+            box(item.x, item.y, item.width, item.depth, .41 + layer * brickHeight, brickHeight,
+                shade(color('stock'), noise(Math.round(item.x) + layer, Math.round(item.y))));
+          }
+        }
+        box(pallet.x + 9.43, pallet.y + 5.63, 1.92, .94, .41 + brickHeight, brickHeight, shade(color('stock'), 4));
+
+        const railColor = color('purple-rail');
+        box(-rail, -rail, across + rail*2, deep + rail*2, 0, .15, color('bedding'));
+        box(0, 0, across, deep, .15, 0, color('bedding'), { edge: 'none' });
+        box(-rail, -rail, across + rail*2, rail, 0, .83, railColor);
+        box(-rail, 0, rail, deep, 0, .83, railColor);
+
+        const asPhotographed = state === 'observed';
+        if (asPhotographed) {
+          // Deterministic light grain on the exposed aggregate.
+          for (let i = 0; i < 1850; i++) {
+            const x = .12 + ((i * 199) % 2380) / 100;
+            const y = .12 + ((i * 491) % 2580) / 100;
+            if (x >= 17) continue;
+            const [sx, sy] = project(x, y, .155);
+            drawing.push(`<circle cx="${n(sx)}" cy="${n(sy)}" r="${i % 3 === 0 ? '.035' : '.022'}" fill="${shade(color('bedding'), 30)}" opacity=".55"/>`);
+          }
+        }
+
+        for (const tile of plannedPaving.slice().sort(stackingOrder)) {
+          if (asPhotographed && !visibleInSurvey(tile)) continue;
+          const estimated = asPhotographed && ((tile.x >= 16 && tile.x < 23 && tile.y >= 1 && tile.y < 12) || (tile.edge === 'far' && tile.x >= 13));
+          box(tile.x + inset, tile.y + inset, tile.width - 2*inset, tile.depth - 2*inset, .15, brickHeight,
+              shade(color('paver'), noise(tile.x,tile.y)), {hatched: estimated});
+        }
+
+        if (asPhotographed) {
+          const ring = (radius, z) => Array.from({length: 48}, (_, i) => {
+            const angle = 2 * Math.PI * i / 48;
+            return [9.6 + radius * Math.cos(angle), 14.8 + radius * Math.sin(angle), z];
+          });
+          const cap = 'light-dark(#857a6e, #8e8174)';
+          if (!orthographic) {
+            polygon(ring(1.1, .15), shade(cap, -42));
+            polygon(ring(1.1, .34), shade(cap, -30));
+          }
+          polygon(ring(1.1, .52), cap, 'var(--joint)', .032);
+          for (const radius of [.28,.49,.72,.91]) polygon(ring(radius, .525), 'none', shade(cap, -31), .045);
+          box(9.3,14.73,.6,.14,.53,0, shade(cap, -31));
+        }
+
+        box(across, 0, rail, deep, 0, .83, railColor);
+        box(-rail, deep, across + rail*2, rail, 0, .83, railColor);
+        svg.innerHTML = drawing.join('');
+      }
+
+      function setView(view) {
+        const selected = view === 'plan' ? 'plan' : 'angled';
+        root.dataset.view = selected;
+        root.querySelectorAll('[data-camera]').forEach(button => {
+          const pressed = button.dataset.camera === selected;
+          button.setAttribute('aria-pressed', String(pressed));
+          button.classList.toggle('btn-primary', pressed);
+        });
+        root.querySelectorAll('[data-scene]').forEach(svg => render(svg, svg.dataset.scene, selected));
+      }
+
+      if (!root) return;
+      setView(window.openai?.widgetState?.modelContent?.view);
+      root.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-camera]');
+        if (!button || button.dataset.camera === root.dataset.view) return;
+        setView(button.dataset.camera);
+        window.openai?.setWidgetState?.({ modelContent: { view: root.dataset.view } })?.catch(() => {});
+      });
+      window.addEventListener('openai:set_globals', event => {
+        const view = event.detail?.globals?.widgetState?.modelContent?.view;
+        if (view && view !== root.dataset.view) setView(view);
+      });
+    })();
+  </script>
+</section>

@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-humble-clearpath-simulator ros-humble-clearpath-viz ros-humble-clearpath-config \
       ros-humble-moveit ros-humble-ros2controlcli ros-humble-rmw-cyclonedds-cpp git \
       ros-humble-rmw-fastrtps-dynamic-cpp \
-      ros-humble-cv-bridge python3-opencv \
+      ros-humble-cv-bridge python3-opencv python3-yaml \
       xvfb x11vnc fluxbox novnc websockify xterm mesa-utils libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 
@@ -28,6 +28,7 @@ RUN git clone --filter=blob:none --no-checkout https://github.com/ros-industrial
  && rm -rf /tmp/abb
 
 COPY . /opt/kit/
+COPY worlds/sidewalk.sdf /opt/ros/humble/share/clearpath_gz/worlds/sidewalk.sdf
 RUN python3 /opt/kit/tools/make_gofa_macro.py /opt/abb /opt/kit/urdf/abb_gofa_12_127.xacro \
  && install -m 0755 /opt/kit/bin/* /usr/local/bin/ \
  && echo 'source /opt/ros/humble/setup.bash' >> /root/.bashrc

@@ -38,7 +38,7 @@ def frame(transform):
                        PyKDL.Vector(p.x, p.y, p.z))
 
 
-def project_pixel(u, v, intrinsics, distortion, camera_to_table):
+def project_pixel(u, v, intrinsics, distortion, camera_to_table, height=scene.BRICK_HEIGHT):
     """Intersect an undistorted optical ray with the brick-top plane."""
     matrix = np.asarray(intrinsics, dtype=np.float64).reshape(3, 3)
     point = np.asarray([[[u, v]]], dtype=np.float64)
@@ -52,17 +52,17 @@ def project_pixel(u, v, intrinsics, distortion, camera_to_table):
     origin = camera_to_table.p
     if abs(direction[2]) < 1e-5:
         return None
-    distance = (scene.BRICK_HEIGHT - origin[2]) / direction[2]
+    distance = (height - origin[2]) / direction[2]
     if distance <= 0:
         return None
     return (origin[0] + distance * direction[0],
             origin[1] + distance * direction[1])
 
 
-def gray_brick_quads(image):
+def gray_brick_quads(image, min_value=35, max_value=215):
     """Return convex quadrilateral contours likely to be gray brick top faces."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, np.array((0, 0, 35)), np.array((180, 75, 215)))
+    mask = cv2.inRange(hsv, np.array((0, 0, min_value)), np.array((180, 75, max_value)))
     kernel = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)

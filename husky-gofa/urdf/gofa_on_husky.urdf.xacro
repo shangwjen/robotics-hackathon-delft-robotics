@@ -38,6 +38,8 @@
       <gz_frame_id>arm_0_wrist_camera_optical_frame</gz_frame_id>
       <topic>/a200_0000/wrist_camera/image_raw</topic>
       <camera>
+        <!-- Bit 8 is reserved for the operator's Gazebo paving-plan overlay. -->
+        <visibility_mask>4294967039</visibility_mask>
         <horizontal_fov>1.0472</horizontal_fov>
         <image>
           <width>640</width>
