@@ -15,7 +15,7 @@ class IoSuctionBridge(Node):
     def __init__(self):
         super().__init__('io_suction_bridge')
         self.io_type = self.declare_parameter('io_type', 'ctrl_box').value
-        self.io_index = int(self.declare_parameter('io_index', 1).value)
+        self.io_index = int(self.declare_parameter('io_index', 12).value)
         self.on_value = int(self.declare_parameter('vacuum_on_value', 1).value)
         ns = self.declare_parameter('robot_ns', 'dsr01').value
         if self.io_type == 'flange':

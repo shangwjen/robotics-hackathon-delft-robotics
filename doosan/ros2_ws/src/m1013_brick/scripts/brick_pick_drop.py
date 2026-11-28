@@ -18,7 +18,7 @@ DR_init.__dsr__id = ROBOT_ID
 DR_init.__dsr__model = ROBOT_MODEL
 
 PARAMS = {
-    'io_type': 'ctrl_box', 'io_index': 1, 'vacuum_on_value': 1,
+    'io_type': 'ctrl_box', 'io_index': 12, 'vacuum_on_value': 1,
     'tool_length_mm': 150.0, 'brick_height_mm': 80.0,
     'pick_xy_mm': [550.0, -350.0], 'pick_surface_z_mm': 300.0,
     'drop_xy_mm': [550.0, 350.0], 'drop_surface_z_mm': 300.0,

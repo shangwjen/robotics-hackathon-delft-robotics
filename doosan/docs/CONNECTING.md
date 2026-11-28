@@ -68,7 +68,7 @@ All service names start with `/dsr01/`.
 | Move (tool position) | `motion/move_line` | Same as above. Base or tool frame |
 | Jog (hold) | `motion/jog` with speed ±N %, then speed 0 on release | Switches to MANUAL mode first (= 0). The browser sends a keep-alive every 150 ms, and the jog stops if none arrives for 0.6 s |
 | STOP / Esc | `motion/move_stop` (quick stop) | Also stops a jog. **It does not replace the e-stop** |
-| Vacuum ON / OFF | `io/set_ctrl_box_digital_output` index 1, value 1 or 0 | Control box output 1 by default (`--suction-output N` to change) |
+| Vacuum ON / OFF | `io/set_ctrl_box_digital_output` index 12, value 1 or 0 | Control box output 12 by default (`--suction-output N` to change) |
 | Speed override | `motion/change_operation_speed` | The controller's global speed % |
 
 **What the panel listens to:**

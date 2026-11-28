@@ -4,7 +4,7 @@
   ros__parameters:
     # Suction output: "ctrl_box" (control box digital output 1-16) or "flange" (tool output 1-6)
     io_type: ctrl_box
-    io_index: 1
+    io_index: 12
     vacuum_on_value: 1        # value that turns the vacuum ON (use 0 if your valve is inverted)
 
     tool_length_mm: 150.0     # flange to cup face (keep in sync with mujoco/suction_tool.xml)
