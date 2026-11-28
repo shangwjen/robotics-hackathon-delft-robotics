@@ -28,6 +28,8 @@ ARM_PAIRS = [("base_link", "link_1"), ("base_link", "link_3"), ("link_1", "link_
              ("link_1", "link_3"), ("link_1", "link_4"), ("link_2", "link_3"),
              ("link_3", "link_4"), ("link_3", "link_5"), ("link_3", "link_6"),
              ("link_4", "link_5"), ("link_5", "link_6")]
+TOOL_PAIRS = [("link_6", "vacuum_body"),
+              ("vacuum_body", "vacuum_left"), ("vacuum_body", "vacuum_right")]
 
 
 def semantic_description(urdf: str, robot_name: str) -> str:
@@ -36,6 +38,11 @@ def semantic_description(urdf: str, robot_name: str) -> str:
     srdf = ET.Element("robot", name=robot_name)
     group = ET.SubElement(srdf, "group", name="arm_0")
     ET.SubElement(group, "chain", base_link=f"{ARM}base_link", tip_link=f"{ARM}link_6")
+    tool = ET.SubElement(srdf, "group", name="vacuum_gripper")
+    for link in ("vacuum_body", "vacuum_left", "vacuum_right"):
+        ET.SubElement(tool, "link", name=f"{ARM}{link}")
+    ET.SubElement(srdf, "end_effector", name="vacuum_gripper", parent_link=f"{ARM}link_6",
+                  group="vacuum_gripper", parent_group="arm_0")
     for pose, values in POSES.items():
         state = ET.SubElement(srdf, "group_state", name=pose, group="arm_0")
         for joint, value in zip(ARM_JOINTS, values):
@@ -43,6 +50,7 @@ def semantic_description(urdf: str, robot_name: str) -> str:
     pairs = list(itertools.combinations(platform, 2))
     pairs += [(f"{ARM}{a}", p) for a in ("base_link", "link_1") for p in platform]
     pairs += [(f"{ARM}{a}", f"{ARM}{b}") for a, b in ARM_PAIRS]
+    pairs += [(f"{ARM}{a}", f"{ARM}{b}") for a, b in TOOL_PAIRS]
     for a, b in pairs:
         ET.SubElement(srdf, "disable_collisions", link1=a, link2=b, reason="Never")
     return ET.tostring(srdf, encoding="unicode")

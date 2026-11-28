@@ -11,6 +11,7 @@ import rclpy
 from moveit_msgs.srv import ApplyPlanningScene
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
 
@@ -29,6 +30,9 @@ class SceneSyncTest(unittest.TestCase):
         self.error = None
         self.probe.create_service(ApplyPlanningScene, "/a200_0000/apply_planning_scene",
                                   self.apply_scene)
+        self.vacuum_result = self.probe.create_publisher(String, "/a200_0000/vacuum/sim_result", 10)
+        self.probe.create_subscription(String, "/a200_0000/vacuum/sim_command",
+                                       self.vacuum_command, 10)
         self.probe.create_subscription(TFMessage, "/world/warehouse/pose/info", self.poses, 10)
         self.reset = self.probe.create_client(Trigger, "/a200_0000/reset_pick_place_scene")
         self.executor = MultiThreadedExecutor(num_threads=6)
@@ -62,6 +66,13 @@ class SceneSyncTest(unittest.TestCase):
         self.last_scene = request.scene
         response.success = True
         return response
+
+    def vacuum_command(self, message):
+        request_id, action = message.data.split()
+        if action == "query":
+            response = String()
+            response.data = f"{request_id} query off -"
+            self.vacuum_result.publish(response)
 
     def poses(self, message):
         self.last_poses = message.transforms

@@ -5,6 +5,8 @@
   <xacro:abb_gofa_12_127 prefix="arm_0_" parent_link="top_plate_default_mount">
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </xacro:abb_gofa_12_127>
+  <xacro:include filename="/opt/kit/urdf/vacuum_gripper.xacro"/>
+  <xacro:vacuum_gripper/>
   <link name="arm_0_wrist_camera_link">
     <inertial>
       <mass value="0.08"/>

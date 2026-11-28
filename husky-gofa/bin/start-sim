@@ -57,6 +57,8 @@ ros2 run ros_gz_bridge parameter_bridge \
   "/world/$GAZEBO_WORLD/stats@ros_gz_interfaces/msg/WorldStatistics[ignition.msgs.WorldStatistics" \
   "/world/$GAZEBO_WORLD/create@ros_gz_interfaces/srv/SpawnEntity" \
   "/world/$GAZEBO_WORLD/remove@ros_gz_interfaces/srv/DeleteEntity" \
+  '/a200_0000/vacuum/sim_command@std_msgs/msg/String]ignition.msgs.StringMsg' \
+  '/a200_0000/vacuum/sim_result@std_msgs/msg/String[ignition.msgs.StringMsg' \
   '/a200_0000/wrist_camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image' \
   '/a200_0000/wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo' \
   > /tmp/scene-bridge.log 2>&1 &

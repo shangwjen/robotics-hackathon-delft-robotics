@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="vacuum_cup" params="name x">
+    <link name="arm_0_vacuum_${name}">
+      <inertial>
+        <mass value="0.02"/>
+        <inertia ixx="0.000002" ixy="0" ixz="0" iyy="0.000002" iyz="0" izz="0.000001"/>
+      </inertial>
+      <visual>
+        <geometry><cylinder radius="0.01" length="0.02"/></geometry>
+        <material name="vacuum_cup"><color rgba="0.12 0.12 0.12 1"/></material>
+      </visual>
+      <collision>
+        <geometry><cylinder radius="0.01" length="0.02"/></geometry>
+      </collision>
+    </link>
+    <joint name="arm_0_vacuum_${name}_mount" type="fixed">
+      <parent link="arm_0_vacuum_body"/>
+      <child link="arm_0_vacuum_${name}"/>
+      <origin xyz="${x} 0 0.045" rpy="0 0 0"/>
+    </joint>
+    <gazebo reference="arm_0_vacuum_${name}_mount">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+    <link name="arm_0_vacuum_${name}_contact"/>
+    <joint name="arm_0_vacuum_${name}_contact_joint" type="fixed">
+      <parent link="arm_0_vacuum_${name}"/>
+      <child link="arm_0_vacuum_${name}_contact"/>
+      <origin xyz="0 0 0.01" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="vacuum_gripper">
+    <link name="arm_0_vacuum_body">
+      <inertial>
+        <origin xyz="0 0 0.025"/>
+        <mass value="0.15"/>
+        <inertia ixx="0.000017" ixy="0" ixz="0" iyy="0.000250" iyz="0" izz="0.000256"/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 0.025"/>
+        <geometry><box size="0.14 0.03 0.02"/></geometry>
+        <material name="vacuum_body"><color rgba="0.35 0.35 0.37 1"/></material>
+      </visual>
+      <visual>
+        <origin xyz="0 0 0.0075"/>
+        <geometry><cylinder radius="0.012" length="0.015"/></geometry>
+        <material name="vacuum_body"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0.025"/>
+        <geometry><box size="0.14 0.03 0.02"/></geometry>
+      </collision>
+      <collision>
+        <origin xyz="0 0 0.0075"/>
+        <geometry><cylinder radius="0.012" length="0.015"/></geometry>
+      </collision>
+    </link>
+    <joint name="arm_0_vacuum_mount" type="fixed">
+      <parent link="arm_0_tool0"/>
+      <child link="arm_0_vacuum_body"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+    <xacro:vacuum_cup name="left" x="-0.05"/>
+    <xacro:vacuum_cup name="right" x="0.05"/>
+    <link name="arm_0_vacuum_tcp"/>
+    <joint name="arm_0_vacuum_tcp_joint" type="fixed">
+      <parent link="arm_0_vacuum_body"/>
+      <child link="arm_0_vacuum_tcp"/>
+      <origin xyz="0 0 0.055" rpy="0 0 0"/>
+    </joint>
+    <gazebo>
+      <plugin filename="libvacuum_gripper.so" name="VacuumGripper"/>
+    </gazebo>
+  </xacro:macro>
+</robot>

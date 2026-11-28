@@ -133,8 +133,7 @@ surveying. The sensor is configured for 10 Hz; a live software-rendered smoke te
 about 3.5–4 Hz. The camera mount and detector thresholds are provisional. The live test verified
 the image, calibration, and TF connections, but did not yet validate brick footprints at the
 default or existing named arm poses; localization still needs surveyed overhead poses and
-calibration. This prototype does not provide a pick action, robust occlusion handling, or a
-grasp model.
+calibration. This prototype does not provide a pick action or robust occlusion handling.
 
 To reset the table and bricks, with Gazebo unpaused, the robot stationary and no arm motion in
 progress:
@@ -146,8 +145,47 @@ docker exec husky-gofa bash -lc 'source /opt/ros/humble/setup.bash; ros2 service
 Check `/tmp/scene.log`, `/tmp/scene-bridge.log`, and `/tmp/perception.log` inside the container
 for scene, camera bridge, or detector errors. If the scene manager, bridge, or detector exits,
 the simulator shuts down rather than continuing without the expected scene/perception services.
-Do not manually attach a brick in MoveIt: grasping and attached-object synchronization are not
-implemented yet.
+Do not manually attach or remove bricks while the vacuum controller is running.
+
+## Simulated vacuum tool
+
+The arm description includes a provisional two-cup vacuum tool mounted on `arm_0_tool0`.
+The cups are 20 mm in diameter and 100 mm apart; `arm_0_vacuum_tcp` is midway between
+their contact surfaces. The cup contact frames are `arm_0_vacuum_left_contact` and
+`arm_0_vacuum_right_contact`. The tool and camera mounts are provisional.
+
+The cups share a binary vacuum command. With Gazebo unpaused, switch it on and off inside the
+container:
+
+```bash
+source /opt/ros/humble/setup.bash
+ros2 service call /a200_0000/vacuum/set std_srvs/srv/SetBool "{data: true}"
+ros2 service call /a200_0000/vacuum/set std_srvs/srv/SetBool "{data: false}"
+ros2 topic echo --qos-durability transient_local --qos-reliability reliable /a200_0000/vacuum/status
+```
+
+The on command attaches a brick only if both cups are actually contacting its top, aligned
+within 15 degrees. The response names the attached brick. An on command without the required
+contact returns failure but leaves the simulated vacuum **on**; position the cups and issue
+the on command again, or switch it off. Off releases a held brick. The status topic is JSON
+with `vacuum_on`, `attached_brick`, and `state`; `vacuum_on` can be `null` if the state is
+unknown or a command is in transition. Wait for the service result and an `attached` status
+before moving a brick. A commanded on state alone does not mean a brick is held.
+
+The gripper supports the dynamic tabletop bricks and pallet inventory in the paving scene.
+The 100 mm square pallet bricks are too small for both 20 mm cups, spaced 100 mm apart, to
+fit fully on their top surface. The simulation's contact test does not validate seal area.
+
+The simulated grasp uses a fixed joint, not suction pressure or a validated holding force.
+The scene manager synchronizes the held brick with MoveIt and refuses scene reset until vacuum
+is off and the brick is released. If the Gazebo and MoveIt states cannot be synchronized, the
+simulation stops rather than continuing with a misleading planning scene. Arm motions and
+collision permissions for the final approach remain the responsibility of the separate
+pick-and-place task. The internal `vacuum/sim_command` and `vacuum/sim_result` topics are for
+the simulator bridge; use the service rather than publishing to them directly.
+
+The GPIO backend in `pick_and_place/vacuum_gpio.py` remains an unconnected placeholder that
+raises an error and never accesses hardware. See the [gripper plan](plan_md/GRIPPER_PLAN.md).
 
 ## Use it from ROS 2
 
@@ -209,5 +247,5 @@ and `reach_front`.
 - Without a GPU, Gazebo and RViz render with Mesa's software renderer. On a slow laptop, Gazebo can
   take longer than Clearpath's 60-second timeout to start its controllers; `start-sim` then starts
   them itself.
-- Where the arm sits on the real Husky, and which gripper it carries, is not known yet. To move the
-  arm, change `parent_link` and `origin` in `urdf/gofa_on_husky.urdf.xacro`.
+- The real arm and vacuum-tool mounting are not known yet. To move the arm, change `parent_link`
+  and `origin` in `urdf/gofa_on_husky.urdf.xacro`.

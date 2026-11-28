@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<sdf version="1.7">
+  <world name="warehouse">
+    <physics name="default" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <model name="a200_0000/robot">
+      <static>true</static>
+      <link name="arm_0_link_6"/>
+      <link name="arm_0_vacuum_left">
+        <pose>-0.05 0 0.089 3.141592653589793 0 0</pose>
+        <collision name="left"><geometry><cylinder><radius>0.01</radius><length>0.02</length></cylinder></geometry></collision>
+      </link>
+      <link name="arm_0_vacuum_right">
+        <pose>0.05 0 0.089 3.141592653589793 0 0</pose>
+        <collision name="right"><geometry><cylinder><radius>0.01</radius><length>0.02</length></cylinder></geometry></collision>
+      </link>
+      <plugin filename="libvacuum_gripper.so" name="VacuumGripper"/>
+    </model>
+    <model name="floor">
+      <static>true</static>
+      <link name="floor">
+        <collision name="floor"><geometry><box><size>2 2 0.1</size></box></geometry><pose>0 0 -0.05 0 0 0</pose></collision>
+      </link>
+    </model>
+    <model name="pick_place_brick_1">
+      <pose>0 0 0.04 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>1</mass><inertia><ixx>0.0014</ixx><iyy>0.0039</iyy><izz>0.0042</izz></inertia></inertial>
+        <collision name="brick"><geometry><box><size>0.2 0.1 0.08</size></box></geometry></collision>
+      </link>
+    </model>
+  </world>
+</sdf>

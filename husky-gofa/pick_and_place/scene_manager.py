@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Spawn the scene in Gazebo and mirror its world poses into MoveIt."""
 
+import json
 import math
 import os
 import sys
 import threading
 import time
+import uuid
 
 import PyKDL
 import rclpy
 from geometry_msgs.msg import Pose, TransformStamped
-from moveit_msgs.msg import CollisionObject, ObjectColor, PlanningScene
+from moveit_msgs.msg import AttachedCollisionObject, CollisionObject, ObjectColor, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -20,6 +22,7 @@ from ros_gz_interfaces.msg import Entity, WorldStatistics
 from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
 from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Bool
+from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 from tf2_msgs.msg import TFMessage
 from tf2_ros import TransformBroadcaster
@@ -35,6 +38,9 @@ ROBOT_MODEL = "a200_0000/robot"
 MODEL_NAMES = (scene.TABLE_NAME, *scene.BRICK_NAMES)
 POSE_TIMEOUT = 15.0
 SERVICE_TIMEOUT = 20.0
+VACUUM_TIMEOUT = 10.0
+TOOL_LINK = "arm_0_link_6"
+TOUCH_LINKS = ["arm_0_vacuum_left", "arm_0_vacuum_right"]
 
 
 def frame(transform):
@@ -93,7 +99,9 @@ class SceneManager(Node):
             self.create_service(SetBool, f"{NS}/set_brick_view_planned", self.on_view,
                                 callback_group=operator_group)
         self.model_names = tuple(model.name for model in self.models)
+        self.bricks = {model.name: model for model in self.models if model.dynamic}
         group = ReentrantCallbackGroup()
+        service_group = MutuallyExclusiveCallbackGroup()
         self.create_subscription(TFMessage, f"/world/{WORLD}/pose/info", self.on_poses, 10,
                                  callback_group=group)
         self.create_subscription(WorldStatistics, f"/world/{WORLD}/stats", self.on_stats, 10,
@@ -103,7 +111,15 @@ class SceneManager(Node):
         self.apply = self.create_client(ApplyPlanningScene, f"{NS}/apply_planning_scene",
                                         callback_group=group)
         self.create_service(Trigger, f"{NS}/reset_pick_place_scene", self.on_reset,
-                            callback_group=operator_group)
+                            callback_group=service_group)
+        self.create_service(SetBool, f"{NS}/vacuum/set", self.on_vacuum,
+                            callback_group=service_group)
+        self.create_subscription(String, f"{NS}/vacuum/sim_result", self.on_vacuum_result, 10,
+                                 callback_group=group)
+        self.vacuum_command = self.create_publisher(String, f"{NS}/vacuum/sim_command", 10)
+        self.vacuum_status = self.create_publisher(
+            String, f"{NS}/vacuum/status",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.condition = threading.Condition()
         self.poses = {}
         self.pose_time = 0.0
@@ -113,6 +129,158 @@ class SceneManager(Node):
         self.ready = False
         self.failure = None
         self.stop_event = threading.Event()
+        self.vacuum_reply = None
+        self.vacuum_on = None
+        self.held = None
+        self.publish_vacuum_status("starting")
+
+    def publish_vacuum_status(self, state):
+        message = String()
+        message.data = json.dumps({
+            "vacuum_on": self.vacuum_on,
+            "attached_brick": self.held,
+            "state": state,
+        })
+        self.vacuum_status.publish(message)
+
+    def on_vacuum_result(self, message):
+        with self.condition:
+            if message.data.startswith("event fault "):
+                self.failure = f"vacuum simulator fault: {message.data}"
+                self.vacuum_on = None
+                self.publish_vacuum_status("error")
+                self.get_logger().error(self.failure)
+            self.vacuum_reply = message.data
+            self.condition.notify_all()
+
+    def command_vacuum(self, action, timeout=VACUUM_TIMEOUT):
+        request_id = uuid.uuid4().hex
+        message = String()
+        message.data = f"{request_id} {action}"
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            self.vacuum_reply = None
+            self.vacuum_command.publish(message)
+            while True:
+                if self.failure:
+                    raise RuntimeError(self.failure)
+                if self.vacuum_reply:
+                    fields = self.vacuum_reply.split()
+                    if fields and fields[0] == request_id:
+                        if len(fields) < 4 or fields[1] != action:
+                            raise RuntimeError("invalid vacuum simulator response")
+                        return fields[2:]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("vacuum simulator did not respond")
+                self.condition.wait(remaining)
+
+    def attach_in_moveit(self, name, values):
+        if name not in self.bricks or len(values) != 7:
+            raise RuntimeError("invalid simulated attachment")
+        try:
+            x, y, z, qx, qy, qz, qw = (float(value) for value in values)
+        except ValueError as error:
+            raise RuntimeError("invalid simulated attachment pose") from error
+        if not all(math.isfinite(value) for value in (x, y, z, qx, qy, qz, qw)):
+            raise RuntimeError("non-finite simulated attachment pose")
+        pose = Pose()
+        pose.position.x, pose.position.y, pose.position.z = x, y, z
+        pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w = qx, qy, qz, qw
+        attached = AttachedCollisionObject()
+        attached.link_name = TOOL_LINK
+        attached.object = collision_object(name, pose, self.bricks[name].boxes)
+        attached.object.header.frame_id = TOOL_LINK
+        attached.touch_links = TOUCH_LINKS
+        planning_scene = PlanningScene()
+        planning_scene.is_diff = True
+        planning_scene.robot_state.is_diff = True
+        planning_scene.robot_state.attached_collision_objects.append(attached)
+        request = ApplyPlanningScene.Request()
+        request.scene = planning_scene
+        self.call(self.apply, request, f"attaching {name} in MoveIt")
+
+    def release_in_moveit(self, name, after):
+        poses = self.wait_for_poses((ROBOT_MODEL, name), after=after)
+        attached = AttachedCollisionObject()
+        attached.link_name = TOOL_LINK
+        attached.object.id = name
+        attached.object.operation = CollisionObject.REMOVE
+        planning_scene = PlanningScene()
+        planning_scene.is_diff = True
+        planning_scene.robot_state.is_diff = True
+        planning_scene.robot_state.attached_collision_objects.append(attached)
+        planning_scene.world.collision_objects.append(
+            collision_object(name, pose_in_base(poses[ROBOT_MODEL], poses[name]),
+                             self.bricks[name].boxes))
+        request = ApplyPlanningScene.Request()
+        request.scene = planning_scene
+        self.call(self.apply, request, f"releasing {name} in MoveIt")
+
+    def on_vacuum(self, request, response):
+        if not self.ready:
+            response.success = False
+            response.message = "scene is still starting"
+            return response
+        with self.scene_lock:
+            if self.failure:
+                response.success = False
+                response.message = self.failure
+                return response
+            with self.condition:
+                if self.paused or time.monotonic() - self.stats_time >= POSE_TIMEOUT:
+                    response.success = False
+                    response.message = "Gazebo is paused or its status is unavailable"
+                    return response
+            try:
+                action = "on" if request.data else "off"
+                self.vacuum_on = None
+                self.publish_vacuum_status("transition")
+                result = self.command_vacuum(action)
+                if self.failure:
+                    raise RuntimeError(self.failure)
+                self.vacuum_on = request.data
+                if action == "on":
+                    if result[0] == "no_contact" and result[1:] == ["-"]:
+                        self.publish_vacuum_status("no_contact")
+                        response.success = False
+                        response.message = "vacuum is on, but both cups are not contacting the same brick top"
+                        return response
+                    if result[0] == "already_attached" and result[1:] == [self.held] and self.held:
+                        self.publish_vacuum_status("attached")
+                        response.success = True
+                        response.message = f"vacuum is already holding {self.held}"
+                        return response
+                    if result[0] != "attached" or len(result) != 9 or self.held:
+                        raise RuntimeError(f"unexpected vacuum simulator response: {' '.join(result)}")
+                    name = result[1]
+                    self.held = name
+                    self.attach_in_moveit(name, result[2:])
+                    if self.failure:
+                        raise RuntimeError(self.failure)
+                    self.publish_vacuum_status("attached")
+                    response.message = f"vacuum on; attached {name}"
+                else:
+                    if result != ["released", "-"]:
+                        raise RuntimeError(f"unexpected vacuum simulator response: {' '.join(result)}")
+                    if self.held:
+                        self.release_in_moveit(self.held, after=time.monotonic())
+                        self.held = None
+                    if self.failure:
+                        raise RuntimeError(self.failure)
+                    self.publish_vacuum_status("released")
+                    response.message = "vacuum off; released"
+                if self.failure:
+                    raise RuntimeError(self.failure)
+                response.success = True
+            except RuntimeError as error:
+                self.failure = f"vacuum state could not be synchronized: {error}"
+                self.get_logger().error(self.failure)
+                self.vacuum_on = None
+                self.publish_vacuum_status("error")
+                response.success = False
+                response.message = self.failure
+        return response
 
     def on_poses(self, message):
         names = {ROBOT_MODEL, *self.model_names}
@@ -174,30 +342,33 @@ class SceneManager(Node):
 
     def reset(self):
         with self.scene_lock:
-            if self.layout is not None:
-                self.survey_ready.publish(Bool(data=False))
-            poses = self.wait_for_poses((ROBOT_MODEL,))
-            previous = tuple(name for name in reversed(self.model_names) if name in poses)
-            if previous:
-                before = time.monotonic()
-                for name in previous:
-                    request = DeleteEntity.Request()
-                    request.entity.name = name
-                    request.entity.type = Entity.MODEL
-                    self.call(self.delete, request, f"deleting {name}")
-                self.wait_for_poses((ROBOT_MODEL,), after=before, absent=previous)
-            for model in self.models:
-                request = SpawnEntity.Request()
-                request.entity_factory.name = model.name
-                request.entity_factory.sdf = model.sdf()
-                position = request.entity_factory.pose.position
-                position.x, position.y, position.z = model.origin
-                request.entity_factory.pose.orientation.z = math.sin(model.yaw / 2)
-                request.entity_factory.pose.orientation.w = math.cos(model.yaw / 2)
-                self.call(self.spawn, request, f"spawning {model.name}")
-            self.synchronize(after=time.monotonic())
-            if self.layout is not None:
-                self.survey_ready.publish(Bool(data=True))
+            self.reset_locked()
+
+    def reset_locked(self):
+        if self.layout is not None:
+            self.survey_ready.publish(Bool(data=False))
+        poses = self.wait_for_poses((ROBOT_MODEL,))
+        previous = tuple(name for name in reversed(self.model_names) if name in poses)
+        if previous:
+            before = time.monotonic()
+            for name in previous:
+                request = DeleteEntity.Request()
+                request.entity.name = name
+                request.entity.type = Entity.MODEL
+                self.call(self.delete, request, f"deleting {name}")
+            self.wait_for_poses((ROBOT_MODEL,), after=before, absent=previous)
+        for model in self.models:
+            request = SpawnEntity.Request()
+            request.entity_factory.name = model.name
+            request.entity_factory.sdf = model.sdf()
+            position = request.entity_factory.pose.position
+            position.x, position.y, position.z = model.origin
+            request.entity_factory.pose.orientation.z = math.sin(model.yaw / 2)
+            request.entity_factory.pose.orientation.w = math.cos(model.yaw / 2)
+            self.call(self.spawn, request, f"spawning {model.name}")
+        self.synchronize(after=time.monotonic())
+        if self.layout is not None:
+            self.survey_ready.publish(Bool(data=True))
 
     def synchronize(self, after=0.0):
         poses = self.wait_for_poses((ROBOT_MODEL, *self.model_names), after=after)
@@ -205,6 +376,8 @@ class SceneManager(Node):
         planning_scene.is_diff = True
         planning_scene.robot_state.is_diff = True
         for model in self.models:
+            if model.name == self.held:
+                continue
             planning_scene.world.collision_objects.append(
                 collision_object(model.name, pose_in_base(poses[ROBOT_MODEL], poses[model.name]),
                                  model.boxes))
@@ -228,7 +401,16 @@ class SceneManager(Node):
                 response.message = "unpause Gazebo before resetting the scene"
                 return response
         try:
-            self.reset()
+            with self.scene_lock:
+                if self.failure:
+                    response.success = False
+                    response.message = self.failure
+                    return response
+                if self.vacuum_on or self.held:
+                    response.success = False
+                    response.message = "turn vacuum off and release the brick before resetting"
+                    return response
+                self.reset_locked()
         except RuntimeError as error:
             self.failure = str(error)
             self.get_logger().error(f"scene reset failed: {error}")
@@ -280,11 +462,27 @@ class SceneManager(Node):
                               (self.apply, "MoveIt apply_planning_scene")):
             if not client.wait_for_service(timeout_sec=120.0):
                 raise RuntimeError(f"{label} service is unavailable")
+        deadline = time.monotonic() + 120.0
+        while True:
+            try:
+                result = self.command_vacuum("query", timeout=2.0)
+                break
+            except RuntimeError:
+                if self.failure:
+                    raise RuntimeError(self.failure)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("vacuum simulator is unavailable")
+        if result != ["off", "-"]:
+            raise RuntimeError(f"unexpected initial vacuum state: {' '.join(result)}")
+        self.vacuum_on = False
         self.reset()
         self.ready = True
+        self.publish_vacuum_status("released")
         self.get_logger().info("pick-and-place scene synchronized")
         while rclpy.ok() and self.failure is None and not self.stop_event.wait(0.25):
             with self.scene_lock:
+                if self.failure:
+                    break
                 self.synchronize()
         if self.failure:
             raise RuntimeError(self.failure)
