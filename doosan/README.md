@@ -43,6 +43,18 @@ A suction tool on the flange picks a 20 x 10 x 8 cm brick from one table and dro
 * The brick stays on the drop table after a run; `./run.sh brick` resets the scene.
 * The same `brick_pick_drop.py` drives the real robot: start `./run.sh real <IP>`, then `./run.sh pick` (start with `speed_scale: 0.2`).
 
+## MoveIt (self-collision-free moves)
+
+```bash
+./run.sh brick moveit:=true   # terminal 1: brick scene + MoveIt (move_group, MoveIt RViz, dsr_moveit_controller)
+./run.sh shell                # terminal 2, then:
+ros2 run m1013_brick move_to_a_moveit.py              # cup to point A, tool pointing +X
+ros2 run m1013_brick move_to_a_moveit.py 550 0 600    # your own cup x y z (mm)
+```
+
+* `move_to_a_moveit.py` attaches a 300 x 300 x 100 mm box to `link_6` (stand-in for the real tool) and lets MoveIt plan around the robot's own links. Tables are not in MoveIt's scene.
+* `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick` and other `DSR_ROBOT2` scripts still work.
+
 ## Real robot
 
 > **Use a Linux laptop for the real robot.** From a Mac, the controller rejects the login ("Client T/P authentication failed") because of Docker Desktop's network. Step by step: [docs/LINUX.md](docs/LINUX.md). How the panel connects to the controller, and where it can break: [docs/CONNECTING.md](docs/CONNECTING.md).
