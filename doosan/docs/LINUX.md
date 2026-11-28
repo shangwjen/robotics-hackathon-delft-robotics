@@ -134,4 +134,6 @@ The simulator commands (`sim`, `brick`, `pick` in sim) still use the normal Dock
 | `address already in use` on 8080 | Another program uses 8080. Run `./run.sh stop`, or start with `./run.sh gui 192.168.137.100 --http-port 8081` |
 | Browser doesn't open | Open http://localhost:8080 yourself |
 
+How the connection works, step by step: [CONNECTING.md](CONNECTING.md).
+
 When something goes wrong, send the newest file in `ros2_ws/gui_logs/` and the terminal output.
