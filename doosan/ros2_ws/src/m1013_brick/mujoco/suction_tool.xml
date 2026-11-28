@@ -1,0 +1,19 @@
+<mujoco model="suction_tool">
+  <!-- Pneumatic suction tool, attached to the M1013 flange (link_6, +Z points out of the flange).
+       TOOL LENGTH: the cup face is 0.150 m from the flange. If you change it, also change
+       tool_length_mm in config/brick_task.yaml. -->
+  <asset>
+    <material name="tool_gray" rgba="0.35 0.35 0.38 1"/>
+    <material name="cup_black" rgba="0.08 0.08 0.08 1"/>
+  </asset>
+  <worldbody>
+    <body name="suction_tool" pos="0 0 0">
+      <inertial pos="0 0 0.06" mass="0.6" diaginertia="0.002 0.002 0.0005"/>
+      <!-- Visual only (no collisions), so the cup can't knock the brick away. -->
+      <geom name="tool_mount" type="cylinder" size="0.04 0.01" pos="0 0 0.01" material="tool_gray" contype="0" conaffinity="0"/>
+      <geom name="tool_shaft" type="cylinder" size="0.015 0.06" pos="0 0 0.08" material="tool_gray" contype="0" conaffinity="0"/>
+      <geom name="tool_cup" type="cylinder" size="0.03 0.005" pos="0 0 0.145" material="cup_black" contype="0" conaffinity="0"/>
+      <site name="suction_site" pos="0 0 0.150" size="0.006" rgba="1 0.3 0.1 1"/>
+    </body>
+  </worldbody>
+</mujoco>

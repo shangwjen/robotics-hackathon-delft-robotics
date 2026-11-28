@@ -1,0 +1,8 @@
+# Used automatically by ./run.sh real / gui on a Linux laptop (not on the Mac).
+# The container shares the laptop's network, so the robot controller sees the
+# laptop's own 192.168.137.x address. Docker Desktop on the Mac can't do this,
+# which is why the login there fails with "Client T/P authentication failed".
+services:
+  ros:
+    network_mode: host
+    ports: !reset []
