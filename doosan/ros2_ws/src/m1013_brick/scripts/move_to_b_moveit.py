@@ -22,7 +22,7 @@ def main():
     args = remove_ros_args(sys.argv)[1:]
     start = [float(v) for v in args[:3]] if len(args) >= 3 else B_ABOVE_MM
     with Robot('move_to_b_moveit') as robot:
-        robot.log.info(f'Current flange pose (x y z rx ry rz): {robot.pose()}')
+        robot.log.info(f'Current controller TCP pose (x y z rx ry rz): {robot.pose()}')
         return 0 if robot.touch_down(start, DIRECTION, MAX_DESCENT_MM) else 1
 
 

@@ -60,23 +60,28 @@ Then, in another terminal (`./run.sh shell`):
 ros2 run m1013_brick move_to_a_moveit.py              # cup to point A, tool pointing +X
 ros2 run m1013_brick move_to_a_moveit.py 550 0 600    # your own cup x y z (mm)
 ros2 run m1013_brick move_to_b_moveit.py [x y z]      # above the brick, then slowly down until contact
-ros2 run m1013_brick brick_pattern.py                 # several touch-downs in a row (edit B_ABOVE_MM / PATTERN in the file)
+ros2 run m1013_brick brick_pattern.py                 # several touch-downs in a row (edit PATTERN in the file)
 ```
 
 Where to change what (all in `ros2_ws/src/m1013_brick/scripts/`):
 
 | File | What it is |
 |---|---|
-| `brick_pattern.py` | **The main file.** `B_ABOVE_MM` (reference cup position above the brick), `DIRECTION` (where the tool looks: `'+x'`, `'-x'`, `'+y'`, `'-y'`, `'down'`), `MAX_DESCENT_MM` (default descent), `PATTERN` (one line per touch-down: offset from `B_ABOVE_MM`, direction, max descent; the last line uses 0 = no descent), `REPEAT`, `STOP_IF_NO_CONTACT`, and `between_steps()` for whatever runs after each touch-down. |
-| `robot_config.py` | Shared settings: tool length, tool box size, tool roll (`TOOL_ROLL_DEG`, how the tool is mounted on joint 6), speeds, contact force, `VACUUM_DELAY_S` (wait after contact before toggling the vacuum), sim brick. |
+| `brick_pattern.py` | **The main file.** `PATTERN` contains one line per touch-down: flange (`link_6`) position `[x, y, z]` in mm relative to `base_link`, tool direction, and max descent. Coordinates are absolute in the robot base frame, not offsets. `DIRECTION` and `MAX_DESCENT_MM` are defaults; the last line uses 0 = no descent. Also contains `REPEAT`, `STOP_IF_NO_CONTACT`, and `between_steps()`. |
+| `robot_config.py` | Shared settings: tool length, tool box size, tool roll (`TOOL_ROLL_DEG`, how the tool is mounted on joint 6), speeds, contact force, `VACUUM_DELAY_S` (wait after contact before toggling the vacuum), allowed tilt `PATH_TILT_TOL_DEG`, tool weight (gripper + brick), sim brick. |
 | `robot_motion.py` | The building blocks (`Robot.move_to`, `Robot.touch_down`, ...). Every touch-down that makes contact toggles the vacuum (off → on to pick, on → off to release). Normally no need to edit. |
 | `vacuum.py` | Vacuum on/off/toggle (`get_vacuum`, `set_vacuum`, `toggle_vacuum`): control box digital output 12, plus the sim suction topic. |
 | `move_to_a_moveit.py`, `move_to_b_moveit.py` | Single moves (A, or one touch-down at B), with their own target at the top of the file. |
 
 * Every MoveIt move attaches a 300 x 300 x 100 mm box to `link_6` (stand-in for the real tool) and plans around the robot's own links. Tables are not in MoveIt's scene.
+* Pattern positions target the flange directly, without a cup offset. The standalone A and B MoveIt scripts still target the cup using `TOOL_LENGTH_MM`. The controller's reported TCP pose matches the flange only if its active TCP has zero offset; verify the TCP and base frame before moving the real robot.
 * `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick`, the control panel and other `DSR_ROBOT2` scripts still work. Ctrl+C on `moveit.launch.py` stops MoveIt only.
 * A touch-down goes straight down at about 17 mm/s (at most `MAX_DESCENT_MM`) and stops on contact. Real robot: the measured tool force rises by 20 N. Simulation: the emulator measures no forces, so contact is when the tool box reaches the sim brick's top (380 mm).
+* Pattern steps (`brick_pattern.py`): move above the point, go down (until contact or `MAX_DESCENT_MM`), then straight up by exactly the distance it went down, before moving to the next point. A step without contact also lifts back and the pattern continues (`STOP_IF_NO_CONTACT = True` stops it instead). After an error or a safety stop the pattern stops without moving further.
+* Keeping the brick level: the first pattern move goes from wherever the robot is to the first point's orientation (the tool may tilt on the way, so start without a brick). Every later move may only turn the tool about the global Z axis (rz): MoveIt plans with a path constraint, every planned waypoint is checked with forward kinematics (tilt at most `PATH_TILT_TOL_DEG` = 3 deg), and only then the robot moves. The descent and lift are straight base-Z lines without rotation. All `PATTERN` directions must be turns about Z of the first one (`'+x'`, `'-x'`, `'+y'`, `'-y'` mix fine; `'down'` cannot be mixed with them); otherwise the script refuses to start.
+* Tool weight: a held brick that is not in the controller's tool weight looks like an external force, which can trigger alarm 7060 (`COLLISION_VIOLATION`). Fill in `GRIPPER_WEIGHT_KG`, `GRIPPER_COG_MM` and `BRICK_COG_MM` in `robot_config.py` (`BRICK_WEIGHT_KG` = 5 kg) and the scripts register two tool profiles on the controller (`brick_gripper`, `brick_gripper_brick` = gripper + brick) and switch to the matching one after every vacuum switch (and at the start, from the vacuum state). Until then they leave the controller's tool setting alone and log a warning; set the weight on the pendant yourself in that case.
 * Joint limits: `config/moveit_joint_limits.yaml` widens joints 1, 4, 6 to +-360 deg and joint 3 to +-160 deg (the robot's own range); joints 2 and 5 keep Doosan's MoveIt limits. MoveIt refuses to plan (`START_STATE_INVALID`) when the robot starts outside these limits; the scripts check this first and print which joint is out and by how much (jog it back with the control panel or pendant). Restart `moveit.launch.py` after changing the file.
+* Arrival check: MoveIt's "success" only means the trajectory time is over, not that the robot got there (e.g. after a collision-detection safety stop). So after every MoveIt move and before every descent the scripts check that the robot is in `STANDBY` and that the real flange pose is within `ARRIVAL_TOL_MM` / `ARRIVAL_TOL_DEG` (`robot_config.py`) of the target. Otherwise they stop and print the robot state and the last controller alarm. To check them by hand: `ros2 service call /dsr01/system/get_robot_state dsr_msgs2/srv/GetRobotState` (1 = STANDBY, 5 = SAFE_STOP) and `ros2 service call /dsr01/system/get_last_alarm dsr_msgs2/srv/GetLastAlarm`.
 * If the panel's Disconnect stops the driver, stop `moveit.launch.py` too and start it again after reconnecting.
 
 ## Real robot

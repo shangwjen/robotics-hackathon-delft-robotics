@@ -17,19 +17,23 @@ import time
 import rclpy
 from rclpy.action import ActionClient
 from geometry_msgs.msg import Pose
-from moveit_msgs.action import MoveGroup
+from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, Constraints, MoveItErrorCodes,
                              OrientationConstraint, PlanningScene, PositionConstraint)
-from moveit_msgs.srv import ApplyPlanningScene
+from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK
 from rcl_interfaces.srv import GetParameters
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from dsr_msgs2.srv import CheckMotion, GetCurrentPosx, GetToolForce, MoveLine, MoveStop
+from dsr_msgs2.srv import (CheckMotion, ConfigCreateTool, ConfigDeleteTool, GetCurrentPosx, GetCurrentTool,
+                           GetLastAlarm, GetRobotState, GetToolForce, MoveLine, MoveStop, SetCurrentTool)
 
-from robot_config import (ACCELERATION_SCALING, DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N, NS,
+from robot_config import (ACCELERATION_SCALING, ARRIVAL_TOL_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
+                          CONSTRAINED_PLANNING_TIME_S, DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
+                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_TILT_TOL_DEG,
                           PLANNING_TIME_S, SIM_BRICK_TOP_MM, SIM_BRICK_X_MM, SIM_BRICK_Y_MM, TOOL_BOX_MM,
-                          TOOL_LENGTH_MM, TOOL_ROLL_DEG, VACUUM_DELAY_S, VELOCITY_SCALING)
-from vacuum import toggle_vacuum
+                          TOOL_LENGTH_MM, TOOL_NAME_EMPTY, TOOL_NAME_WITH_BRICK, TOOL_ROLL_DEG, VACUUM_DELAY_S,
+                          VELOCITY_SCALING)
+from vacuum import get_vacuum, toggle_vacuum
 
 GROUP = 'manipulator'
 BASE_FRAME = 'base_link'
@@ -37,6 +41,19 @@ FLANGE_LINK = 'link_6'
 ACCEPT_TIMEOUT_S = 15.0               # MoveIt must accept a goal within this time
 MOTION_TIMEOUT_S = 120.0              # planning + execution must finish within this time
 DR_BASE, DR_MV_MOD_REL, ASYNC, DR_QSTOP, DR_STATE_IDLE = 0, 1, 1, 1, 0
+ROBOT_STANDBY = 1
+ROBOT_STATES = {0: 'INITIALIZING', 1: 'STANDBY', 2: 'MOVING', 3: 'SAFE_OFF', 4: 'TEACHING', 5: 'SAFE_STOP',
+                6: 'EMERGENCY_STOP', 7: 'HOMING', 8: 'RECOVERY', 9: 'SAFE_STOP2', 10: 'SAFE_OFF2', 15: 'NOT_READY'}
+
+
+def _alarm_name(index):
+    """Doosan's name for an alarm number (from DRFC), e.g. 7060 -> OPERATION_SAFETY_FUNCTION_COLLISION_VIOLATION."""
+    try:
+        import DRFC
+        names = [k for k, v in vars(DRFC).items() if v == index and k.isupper()]
+        return ' / '.join(names) or 'unknown'
+    except ImportError:
+        return 'unknown'
 
 
 def _qmul(a, b):
@@ -73,6 +90,20 @@ TOOL_DIRECTIONS = {
 }
 
 
+def _rot_q(q):
+    """Rotation matrix of quaternion (x, y, z, w)."""
+    x, y, z, w = q
+    return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+
+
+def _angle_between_deg(r1, r2):
+    """Angle (deg) of the rotation that takes orientation r1 to r2."""
+    tr = sum(r1[i][j] * r2[i][j] for i in range(3) for j in range(3))
+    return math.degrees(math.acos(max(-1.0, min(1.0, (tr - 1.0) / 2.0))))
+
+
 def _rot_zyz(a, b, c):
     """Rotation matrix of Doosan's (rx, ry, rz) = ZYZ Euler angles in degrees."""
     a, b, c = (math.radians(v) for v in (a, b, c))
@@ -80,6 +111,18 @@ def _rot_zyz(a, b, c):
     return [[ca * cb * cc - sa * sc, -ca * cb * sc - sa * cc, ca * sb],
             [sa * cb * cc + ca * sc, -sa * cb * sc + ca * cc, sa * sb],
             [-sb * cc, sb * sc, cb]]
+
+
+def _tilt_deg(r_ref, r):
+    """How far (deg) orientation r is tilted from r_ref, ignoring any turn about the global Z axis:
+    the angle by which the global vertical moved, seen from the tool (0 = only turned about Z)."""
+    c = sum(r[2][k] * r_ref[2][k] for k in range(3))
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def turns_only_about_z(q_ref, q, tol_deg=0.05):
+    """True if orientation q is orientation q_ref turned only about the global Z axis."""
+    return _tilt_deg(_rot_q(q_ref), _rot_q(q)) <= tol_deg
 
 
 def _sim_box_touches_brick(posx):
@@ -112,11 +155,23 @@ class Robot:
         self._line = n.create_client(MoveLine, f'{NS}/motion/move_line')
         self._stop = n.create_client(MoveStop, f'{NS}/motion/move_stop')
         self._check = n.create_client(CheckMotion, f'{NS}/motion/check_motion')
+        self._state = n.create_client(GetRobotState, f'{NS}/system/get_robot_state')
+        self._alarm = n.create_client(GetLastAlarm, f'{NS}/system/get_last_alarm')
         self._scene = n.create_client(ApplyPlanningScene, f'{NS}/apply_planning_scene')
         self._params = n.create_client(GetParameters, f'{NS}/move_group/get_parameters')
         self._move = ActionClient(n, MoveGroup, f'{NS}/move_action')
+        self._execute = ActionClient(n, ExecuteTrajectory, f'{NS}/execute_trajectory')
+        self._fk = n.create_client(GetPositionFK, f'{NS}/compute_fk')
+        self._tool_create = n.create_client(ConfigCreateTool, f'{NS}/tool/config_create_tool')
+        self._tool_delete = n.create_client(ConfigDeleteTool, f'{NS}/tool/config_delete_tool')
+        self._tool_set = n.create_client(SetCurrentTool, f'{NS}/tool/set_current_tool')
+        self._tool_get = n.create_client(GetCurrentTool, f'{NS}/tool/get_current_tool')
         self._tool_attached = False
         self._sim = None
+        self._target = None   # (flange xyz mm, orientation quaternion) of the last MoveIt move that arrived
+        self._level_ref = None   # orientation set by the first keep_level move; later ones only turn about Z
+        self._tools_created = False
+        self._payload_warned = False
         return self
 
     def __exit__(self, *exc):
@@ -152,7 +207,7 @@ class Robot:
         return self._sim
 
     def pose(self):
-        """Flange pose [x, y, z, rx, ry, rz] (mm, deg) in the base frame, or None."""
+        """Controller TCP pose [x, y, z, rx, ry, rz] (mm, deg) in the base frame, or None."""
         res = self._call(self._posx, GetCurrentPosx.Request(ref=DR_BASE))
         return [round(v, 1) for v in res.task_pos_info[0].data[:6]] if res and res.success else None
 
@@ -160,9 +215,53 @@ class Robot:
         res = self._call(self._force, GetToolForce.Request(ref=DR_BASE))
         return list(res.tool_force[:3]) if res and res.success else None
 
+    def robot_ok(self, when):
+        """True if the controller is in STANDBY (ready, no safety stop). Otherwise logs the state and
+        the last alarm and returns False. `when` is used in the message (e.g. 'before the descent')."""
+        try:
+            res = self._call(self._state, GetRobotState.Request())
+        except RuntimeError as e:
+            self.log.warning(f'Cannot read the robot state {when} ({e}); continuing.')
+            return True
+        if res is None or not res.success:
+            self.log.warning(f'Cannot read the robot state {when}; continuing.')
+            return True
+        if res.robot_state == ROBOT_STANDBY:
+            return True
+        self.log.error(f'Robot is in {ROBOT_STATES.get(res.robot_state, res.robot_state)} {when}, '
+                       'not STANDBY. Stopping.')
+        try:
+            a = self._call(self._alarm, GetLastAlarm.Request())
+            if a and a.success:
+                la = a.log_alarm
+                self.log.error(f'Last controller alarm: level {la.level}, group {la.group}, index {la.index} '
+                               f'({_alarm_name(la.index)}) {[p for p in la.param if p]}')
+        except RuntimeError:
+            pass
+        self.log.error('Read the full alarm on the teach pendant and find the cause before resetting the stop '
+                       'or moving the robot again.')
+        return False
+
+    def at_target(self, flange_mm, orientation, when):
+        """True if the real flange pose is within ARRIVAL_TOL_MM / ARRIVAL_TOL_DEG of the target.
+        (Assumes the controller TCP is the flange, i.e. no TCP is set on the pendant.)"""
+        p = self.pose()
+        if p is None:
+            self.log.error(f'Cannot read the robot pose {when}')
+            return False
+        dist = math.dist(p[:3], flange_mm)
+        angle = _angle_between_deg(_rot_zyz(*p[3:6]), _rot_q(orientation))
+        if dist <= ARRIVAL_TOL_MM and angle <= ARRIVAL_TOL_DEG:
+            return True
+        self.log.error(f'Robot is NOT at the target {when}: {dist:.1f} mm and {angle:.1f} deg away '
+                       f'(allowed {ARRIVAL_TOL_MM:g} mm, {ARRIVAL_TOL_DEG:g} deg). '
+                       f'Target flange xyz {[round(v, 1) for v in flange_mm]}, actual pose {p}')
+        return False
+
     def wait_until_still(self, timeout_s=15.0):
         """MoveIt reports "arrived" while the controller may still be finishing the move.
-        Starting the next move before the robot is really still mixes the two moves."""
+        Starting the next move before the robot is really still mixes the two moves.
+        Note: 'still' is also true after a safety stop, so check robot_ok() and at_target() as well."""
         still, deadline = 0, time.time() + timeout_s
         while still < 3 and time.time() < deadline:
             state = self._call(self._check, CheckMotion.Request())
@@ -215,23 +314,159 @@ class Robot:
             raise RuntimeError('Could not attach the tool box in MoveIt')
         self.log.info(f'Tool box {TOOL_BOX_MM} mm attached to {FLANGE_LINK}')
 
+    # ---------- tool weight (payload) on the controller ----------
+
+    def _payload_configured(self):
+        return None not in (GRIPPER_WEIGHT_KG, GRIPPER_COG_MM, BRICK_WEIGHT_KG, BRICK_COG_MM)
+
+    def _create_tool(self, name, weight, cog):
+        req = ConfigCreateTool.Request(name=name, weight=float(weight), cog=[float(c) for c in cog],
+                                       inertia=[0.0] * 6)
+        res = self._call(self._tool_create, req)
+        if not res or not res.success:
+            # It may exist from an earlier run: replace it.
+            self._call(self._tool_delete, ConfigDeleteTool.Request(name=name))
+            res = self._call(self._tool_create, req)
+        if not res or not res.success:
+            self.log.error(f'Could not register tool profile {name!r} ({weight:.2f} kg) on the controller.')
+            return False
+        self.log.info(f'Tool profile {name!r}: {weight:.2f} kg, centre of gravity {[round(c, 1) for c in cog]} mm')
+        return True
+
+    def set_payload(self, with_brick):
+        """Tell the controller whether the brick is held (switches its tool weight profile).
+        Returns False if switching failed. Does nothing (True) when the payload settings are not filled in."""
+        if not self._payload_configured():
+            if not self._payload_warned:
+                self.log.warning('Tool weight NOT switched: fill in GRIPPER_WEIGHT_KG, GRIPPER_COG_MM and '
+                                 'BRICK_COG_MM in robot_config.py. Without the brick in the tool weight, the '
+                                 'controller may see the held brick as a collision.')
+                self._payload_warned = True
+            return True
+        try:
+            if not self._tools_created:
+                total = GRIPPER_WEIGHT_KG + BRICK_WEIGHT_KG
+                cog = [(GRIPPER_WEIGHT_KG * g + BRICK_WEIGHT_KG * b) / total
+                       for g, b in zip(GRIPPER_COG_MM, BRICK_COG_MM)]
+                if not (self._create_tool(TOOL_NAME_EMPTY, GRIPPER_WEIGHT_KG, GRIPPER_COG_MM)
+                        and self._create_tool(TOOL_NAME_WITH_BRICK, total, cog)):
+                    return False
+                self._tools_created = True
+            name = TOOL_NAME_WITH_BRICK if with_brick else TOOL_NAME_EMPTY
+            res = self._call(self._tool_set, SetCurrentTool.Request(name=name))
+            if not res or not res.success:
+                self.log.error(f'Could not activate tool profile {name!r} on the controller.')
+                return False
+            cur = self._call(self._tool_get, GetCurrentTool.Request())
+            self.log.info(f'Active tool profile: {cur.info if cur and cur.success else name!r}')
+            return True
+        except RuntimeError as e:
+            self.log.error(f'Cannot switch the tool weight: {e}')
+            return False
+
+    def sync_payload(self):
+        """Set the tool weight profile matching the current vacuum state (call once at the start)."""
+        if not self._payload_configured():
+            return self.set_payload(False)
+        vac = get_vacuum(self.node)
+        if vac is None:
+            self.log.error('Cannot read the vacuum state to choose the tool weight.')
+            return False
+        return self.set_payload(vac)
+
+    # ---------- keep the tool level (only turns about global Z) ----------
+
+    def _path_stays_level(self, trajectory, level_ref):
+        """Forward kinematics of every planned waypoint: True if none tilts more than PATH_TILT_TOL_DEG
+        from level_ref (turning about the global Z axis is allowed)."""
+        jt = trajectory.joint_trajectory
+        if not jt.points:
+            self.log.error('MoveIt returned an empty trajectory.')
+            return False
+        if not self._fk.wait_for_service(timeout_sec=5.0):
+            self.log.error(f'{NS}/compute_fk not available; cannot check the planned path. Not moving.')
+            return False
+        r_ref = _rot_q(level_ref)
+        worst = 0.0
+        for i, pt in enumerate(jt.points):
+            req = GetPositionFK.Request(fk_link_names=[FLANGE_LINK])
+            req.header.frame_id = BASE_FRAME
+            req.robot_state.joint_state.name = list(jt.joint_names)
+            req.robot_state.joint_state.position = list(pt.positions)
+            res = self._call(self._fk, req, timeout=5.0)
+            if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
+                self.log.error(f'Forward kinematics failed for waypoint {i}; not moving.')
+                return False
+            o = res.pose_stamped[0].pose.orientation
+            tilt = _tilt_deg(r_ref, _rot_q((o.x, o.y, o.z, o.w)))
+            worst = max(worst, tilt)
+            if tilt > PATH_TILT_TOL_DEG:
+                self.log.error(f'Planned waypoint {i}/{len(jt.points)} tilts the tool {tilt:.1f} deg '
+                               f'(allowed {PATH_TILT_TOL_DEG:g}); not moving.')
+                return False
+        self.log.info(f'Planned path checked: {len(jt.points)} waypoints, max tilt {worst:.2f} deg.')
+        return True
+
+    def _execute_trajectory(self, trajectory):
+        """Execute a planned trajectory. True on success."""
+        if not self._execute.wait_for_server(timeout_sec=10.0):
+            self.log.error(f'{NS}/execute_trajectory not available; not moving.')
+            return False
+        handle = self._wait(self._execute.send_goal_async(ExecuteTrajectory.Goal(trajectory=trajectory)),
+                            ACCEPT_TIMEOUT_S)
+        if handle is None or not handle.accepted:
+            self.log.error('MoveIt did not accept the trajectory for execution.')
+            return False
+        result = self._wait(handle.get_result_async(), MOTION_TIMEOUT_S)
+        if result is None:
+            self.log.error(f'No execution result after {MOTION_TIMEOUT_S:.0f} s, cancelling the motion.')
+            self._wait(handle.cancel_goal_async(), 5.0)
+            return False
+        if result.result.error_code.val != MoveItErrorCodes.SUCCESS:
+            self.log.error(f'Executing the trajectory failed: {_error_name(result.result.error_code.val)}')
+            return False
+        return True
+
     # ---------- the motions ----------
 
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
-                velocity_scaling=VELOCITY_SCALING, label='target'):
-        """MoveIt: move the cup to cup_mm [x, y, z] with the tool looking `direction`
+                velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None):
+        """MoveIt: move the cup (or flange if flange_target) to [x, y, z] with the tool looking `direction`
         ('+x', '-x', '+y', '-y' or 'down'), turned roll_deg about its own axis (joint 6),
-        without the robot hitting itself or the tool box. Returns True when arrived."""
+        without the robot hitting itself or the tool box. Returns True when arrived.
+        level_ref (quaternion): along the whole path the tool may only turn about the global Z axis
+        relative to this orientation (tilt about global X/Y at most PATH_TILT_TOL_DEG). The path is
+        planned first, every waypoint is checked, and only then executed."""
         if direction not in TOOL_DIRECTIONS:
             raise ValueError(f'direction must be one of {list(TOOL_DIRECTIONS)}, not {direction!r}')
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
-        # The cup is TOOL_LENGTH_MM in front of the flange along the tool axis.
-        flange_m = [(c - TOOL_LENGTH_MM * a) / 1000.0 for c, a in zip(cup_mm, _tool_axis(orientation))]
+        if level_ref is not None and not turns_only_about_z(level_ref, orientation):
+            self.log.error(f'Target orientation ({direction}, roll {roll_deg:+.0f} deg) is not the first '
+                           'orientation turned about the global Z axis only; not moving.')
+            return False
+        if flange_target:
+            flange_m = [c / 1000.0 for c in cup_mm]
+        else:
+            # The cup is TOOL_LENGTH_MM in front of the flange along the tool axis.
+            flange_m = [(c - TOOL_LENGTH_MM * a) / 1000.0 for c, a in zip(cup_mm, _tool_axis(orientation))]
 
         if not self._move.wait_for_server(timeout_sec=10.0):
             self.log.error(f'MoveIt is not running ({NS}/move_action not found). '
                            'Start it with: ros2 launch m1013_brick moveit.launch.py')
             return False
+        self._target = None
+        if not self.robot_ok('before the move'):
+            return False
+        if level_ref is not None:
+            p = self.pose()
+            if p is None:
+                self.log.error('Cannot read the start orientation; not moving.')
+                return False
+            tilt = _tilt_deg(_rot_q(level_ref), _rot_zyz(*p[3:6]))
+            if tilt > PATH_TILT_TOL_DEG:
+                self.log.error(f'The tool is tilted {tilt:.1f} deg from the first pattern orientation '
+                               f'(allowed {PATH_TILT_TOL_DEG:g}); not moving.')
+                return False
         problems = self._joints_outside_moveit_limits()
         if problems:
             for p in problems:
@@ -250,17 +485,21 @@ class Robot:
         req.group_name = GROUP
         req.start_state.is_diff = True               # start from wherever the robot is now
         req.goal_constraints = [_goal_constraints(flange_m, orientation)]
+        if level_ref is not None:
+            req.path_constraints = Constraints(orientation_constraints=[_level_constraint(level_ref)])
         req.num_planning_attempts = 5
-        req.allowed_planning_time = PLANNING_TIME_S
+        req.allowed_planning_time = PLANNING_TIME_S if level_ref is None else CONSTRAINED_PLANNING_TIME_S
         req.max_velocity_scaling_factor = velocity_scaling
         req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        goal.planning_options.plan_only = False      # plan and execute
+        # Level moves: plan only, check every waypoint, then execute. Otherwise plan and execute at once.
+        goal.planning_options.plan_only = level_ref is not None
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
         x, y, z = cup_mm
-        self.log.info(f'Moving to {label}: cup at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
-                      f'roll {roll_deg:+.0f} deg')
+        target_name = 'flange' if flange_target else 'cup'
+        self.log.info(f'Moving to {label}: {target_name} at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
+                      f'roll {roll_deg:+.0f} deg' + (', tool kept level (only turns about Z)' if level_ref else ''))
         handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
         if handle is None or not handle.accepted:
             self.log.error('MoveIt did not accept the goal. Restart MoveIt: ros2 launch m1013_brick moveit.launch.py')
@@ -272,22 +511,35 @@ class Robot:
             return False
         code = result.result.error_code.val
         if code != MoveItErrorCodes.SUCCESS:
-            names = {v: k for k, v in vars(MoveItErrorCodes).items() if isinstance(v, int)}
-            self.log.error(f'MoveIt failed: {names.get(code, code)}. '
+            self.log.error(f'MoveIt failed: {_error_name(code)}. '
                            'See the terminal running MoveIt (move_group) for details.')
             return False
+        if level_ref is not None:
+            traj = result.result.planned_trajectory
+            if not self._path_stays_level(traj, level_ref) or not self._execute_trajectory(traj):
+                return False
         if not self.wait_until_still():
             self.log.error('The robot did not come to rest after the MoveIt move')
             return False
-        self.log.info(f'Arrived. Flange pose (x y z rx ry rz): {self.pose()}')
+        # MoveIt/the controller say "success" when the trajectory time is over, not when the robot is there.
+        flange_mm = [v * 1000.0 for v in flange_m]
+        if not self.robot_ok('after the move') or not self.at_target(flange_mm, orientation, 'after the move'):
+            return False
+        self._target = (flange_mm, orientation)
+        self.log.info(f'Arrived (checked). Controller TCP pose (x y z rx ry rz): {self.pose()}')
         return True
 
     def descend_until_contact(self, max_descent_mm):
         """Straight down at DESCENT_SPEED_MM_S, at most max_descent_mm, stopping on contact.
         On contact, waits VACUUM_DELAY_S and toggles the vacuum (on -> off, off -> on).
-        Returns True on contact, False if it went the whole way without contact, None on an error."""
+        Returns True on contact, False if it went the whole way without contact, None on an error.
+        Refuses to start unless the robot is in STANDBY and still at the last move_to target."""
         if not self.wait_until_still():
             self.log.error('The robot did not come to rest before the descent')
+            return None
+        if not self.robot_ok('before the descent'):
+            return None
+        if self._target and not self.at_target(*self._target, 'before the descent'):
             return None
 
         free_air = None   # force with the tool in free air; contact = a change from this
@@ -307,6 +559,7 @@ class Robot:
         res = self._call(self._line, down)
         if not res or not res.success:
             self.log.error('The robot refused the downward move')
+            self.robot_ok('when starting the descent')   # logs the state and alarm if that is why
             return None
 
         contact = None
@@ -338,6 +591,9 @@ class Robot:
             self.log.error('The downward move took too long; stopped it.')
 
         time.sleep(0.5)   # let the robot settle after the stop
+        self._target = None   # the robot is no longer at the MoveIt target
+        if not self.robot_ok('after the descent'):
+            return None
         end = self.pose()
         went_down = start_z - end[2] if end else float('nan')
         if contact:
@@ -350,21 +606,98 @@ class Robot:
                 self.log.error('Could not switch the vacuum (io/set_ctrl_box_digital_output failed)')
                 return None
             self.log.info(f'Vacuum {"ON" if vac else "OFF"}')
+            if not self.set_payload(vac):
+                return None
         else:
             self.log.warning(f'No contact within {max_descent_mm:.0f} mm; went down {went_down:.1f} mm and stopped.')
         return contact is not None
 
-    def touch_down(self, above_mm, direction, max_descent_mm, roll_deg=TOOL_ROLL_DEG, label='B'):
+    def _lift_back(self, start, orientation):
+        """Straight up (base Z, no rotation) by exactly the distance the descent went down, back to the
+        pose `start` measured before the descent. True when back there."""
+        if not self.wait_until_still():
+            self.log.error('The robot did not come to rest before the lift')
+            return False
+        if not self.robot_ok('before the lift'):
+            return False
+        end = self.pose()
+        if end is None:
+            self.log.error('Cannot read the pose before the lift')
+            return False
+        rise = start[2] - end[2]
+        if math.dist(start[:2], end[:2]) > ARRIVAL_TOL_MM or rise < -ARRIVAL_TOL_MM:
+            self.log.error(f'Unexpected pose after the descent {end} (started at {start}); not lifting.')
+            return False
+        self._target = None
+        if rise > 0.5:
+            self.log.info(f'Going up {rise:.1f} mm (the distance it went down) to z = {start[2]:.1f} mm...')
+            up = MoveLine.Request(pos=[0.0, 0.0, float(rise), 0.0, 0.0, 0.0],
+                                  vel=[DESCENT_SPEED_MM_S, 30.0], acc=[DESCENT_ACC_MM_S2, 60.0],
+                                  ref=DR_BASE, mode=DR_MV_MOD_REL, sync_type=ASYNC)
+            res = self._call(self._line, up)
+            if not res or not res.success:
+                self.log.error('The robot refused the upward move')
+                self.robot_ok('when starting the lift')
+                return False
+            time.sleep(0.5)
+            if not self.wait_until_still(timeout_s=rise / DESCENT_SPEED_MM_S + 10.0):
+                self._call(self._stop, MoveStop.Request(stop_mode=DR_QSTOP))
+                self.log.error('The upward move took too long; stopped it.')
+                return False
+        if not self.robot_ok('after the lift') or not self.at_target(start[:3], orientation, 'after the lift'):
+            return False
+        self._target = (list(start[:3]), orientation)
+        return True
+
+    def touch_down(self, above_mm, direction, max_descent_mm, roll_deg=TOOL_ROLL_DEG, label='B',
+                   flange_target=False, keep_level=False, lift_back=False):
         """Go above a brick with MoveIt, then slowly down until contact (at most max_descent_mm).
+        above_mm is a cup position by default, or a flange position if flange_target is True.
         max_descent_mm <= 0 only does the MoveIt move.
         On contact the vacuum is toggled (see descend_until_contact).
+        keep_level: the first such move goes freely to its orientation; every later keep_level move may
+        only turn the tool about the global Z axis (see move_to level_ref).
+        lift_back: after the descent (contact or not) go straight up the same distance it went down.
         Returns True on contact (or no descent asked), False if no contact was found, None on an error."""
-        if not self.move_to(above_mm, direction, roll_deg, label=f'{label} (above the brick)'):
+        level_ref = self._level_ref if keep_level else None
+        if not self.move_to(above_mm, direction, roll_deg, label=f'{label} (above the brick)',
+                            flange_target=flange_target, level_ref=level_ref):
             return None
+        orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
+        if keep_level and self._level_ref is None:
+            self._level_ref = orientation
+            self.log.info('Orientation fixed: from now on the tool only turns about the global Z axis.')
         if max_descent_mm <= 0:
             self.log.info('max_descent_mm is 0: no descent.')
             return True if self.wait_until_still() else None
-        return self.descend_until_contact(max_descent_mm)
+        start = self.pose() if lift_back else None
+        if lift_back and start is None:
+            self.log.error('Cannot read the pose before the descent')
+            return None
+        result = self.descend_until_contact(max_descent_mm)
+        if result is None:
+            return None
+        if lift_back and not self._lift_back(start, orientation):
+            return None
+        return result
+
+
+def _error_name(code):
+    names = {v: k for k, v in vars(MoveItErrorCodes).items() if isinstance(v, int)}
+    return names.get(code, code)
+
+
+def _level_constraint(level_ref):
+    """Path constraint: the flange may turn freely about the global Z axis but tilt at most PATH_TILT_TOL_DEG.
+    MoveIt's ROTATION_VECTOR error is expressed in header.frame_id (base) and limited per axis; the real tilt
+    can be up to sqrt(2) times the per-axis value, hence the per-axis limit of tilt / sqrt(2)."""
+    tol = math.radians(PATH_TILT_TOL_DEG) / math.sqrt(2.0)
+    ori = OrientationConstraint(link_name=FLANGE_LINK, weight=1.0, absolute_x_axis_tolerance=tol,
+                                absolute_y_axis_tolerance=tol, absolute_z_axis_tolerance=math.pi,
+                                parameterization=OrientationConstraint.ROTATION_VECTOR)
+    ori.header.frame_id = BASE_FRAME
+    ori.orientation.x, ori.orientation.y, ori.orientation.z, ori.orientation.w = level_ref
+    return ori
 
 
 def _goal_constraints(flange_xyz_m, orientation):

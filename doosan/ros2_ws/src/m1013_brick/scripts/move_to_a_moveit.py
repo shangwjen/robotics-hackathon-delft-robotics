@@ -23,7 +23,7 @@ def main():
     args = remove_ros_args(sys.argv)[1:]
     cup = [float(v) for v in args[:3]] if len(args) >= 3 else POINT_A_MM
     with Robot('move_to_a_moveit') as robot:
-        robot.log.info(f'Current flange pose (x y z rx ry rz): {robot.pose()}')
+        robot.log.info(f'Current controller TCP pose (x y z rx ry rz): {robot.pose()}')
         return 0 if robot.move_to(cup, DIRECTION, ROLL_DEG, velocity_scaling=VELOCITY, label='A') else 1
 
 
