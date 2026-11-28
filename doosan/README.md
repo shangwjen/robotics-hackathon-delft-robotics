@@ -67,12 +67,14 @@ A browser panel for watching and driving the robot by hand, for the simulator an
 ```
 
 1. Pick **Simulator** or **Real robot** (and the IP), press **Test connection**, then **Connect**. Connect starts the Doosan driver; if one is already running (`./run.sh brick`, `./run.sh real`), the panel attaches to it instead. To change target, pick the other one: the button becomes **Switch to real robot** / **Switch to simulator** and swaps the driver without restarting the panel (on Linux; the Mac can't reach the real robot).
-2. **Servo on / reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 12.
+2. **Reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 12.
 3. **STOP** (or the Esc key) sends a quick stop. It does not replace the emergency stop.
 
 The **Command status** box shows every command with a countdown and ends in OK, FAILED or TIMEOUT. The **Live log** shows the controller's answers, the driver's output, ROS messages, alarms and state changes. Each session's log is saved in `ros2_ws/gui_logs/`.
 
 Real-robot speed limits (enforced by the panel): joints 20 deg/s, linear 50 mm/s, jog 10%. To change limits or timeouts, add options after the IP, for example `./run.sh gui 192.168.137.100 --real-joint-vel 30 --timeout 8` (see `python3 ros2_ws/tools/robot_gui/robot_gui.py --help` inside `./run.sh shell`).
+
+Scripts can drive the panel over HTTP: see [docs/REST-API.md](docs/REST-API.md). From Python, call plain functions instead (`import m1013_api as robot; robot.move_by(dz=-20)`): see [docs/FUNCTION-API.md](docs/FUNCTION-API.md).
 
 The first `./run.sh gui` after this update restarts the `ros` container once to open port 8080.
 
@@ -117,7 +119,7 @@ This starts the ROS container and the emulator. The IP is the real controller's,
    ✅ Port 12345 is open.
 3. Press **Switch to real robot** and confirm. The panel stops any motion and every simulator process, then logs in to the controller. Logging in takes up to 60 s.
    ✅ The header shows Connected, REAL ROBOT and a state.
-4. If the state is SAFE_OFF or SAFE_STOP, press **Servo on / reset**. ✅ The state goes to STANDBY.
+4. If the state is SAFE_OFF or SAFE_STOP, press **Reset**. ✅ The state goes to STANDBY.
 5. First move: tick **Relative**, set J1 = **5**, Speed **10**, then press **Move**. Don't use **Home values** first.
 
 **Back to the simulator:** tick **Simulator**, then press **Switch to simulator**.

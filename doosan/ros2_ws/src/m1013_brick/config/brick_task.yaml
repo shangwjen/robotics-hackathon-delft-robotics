@@ -28,3 +28,12 @@
     linear_acc_mm_s2: 250.0
     vacuum_settle_s: 0.6      # wait after switching the vacuum on/off
     cycles: 1                 # how many times to repeat (sim resets nothing, so 1)
+
+    # ---- safety ----
+    # Flange position limits in the robot base frame (mm). Nothing moves if any planned point is outside.
+    # Set the z minimum just above your table + tool length so the tool cannot be driven into it.
+    ws_min_mm: [-1100.0, -1100.0, 100.0]
+    ws_max_mm: [1100.0, 1100.0, 1300.0]
+    max_speed_scale: 1.0      # hard cap on speed_scale; set 0.2 on the real robot for first runs
+    dry_run: false            # true = print the plan and check limits, move nothing
+    tool_name: ''             # tool (weight / centre of mass) registered on the pendant, e.g. 'suction'

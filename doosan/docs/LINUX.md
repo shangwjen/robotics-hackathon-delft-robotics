@@ -104,7 +104,7 @@ Open **http://localhost:8080** in the browser. It opens by itself if `xdg-open` 
 Then follow **Part B, steps 3 to 9** in [M1013-control-panel.md](M1013-control-panel.md):
 
 1. **Test connection**, then **Connect**. The header shows **Connected** and **REAL ROBOT**.
-2. If the state is SAFE_OFF, press **Servo on / reset**. ✅ The state goes to STANDBY.
+2. If the state is SAFE_OFF, press **Reset**. ✅ The state goes to STANDBY.
 3. First move: tick **Relative**, set J1 = **5**, Speed **10**, and press **Move**. ✅ The robot turns 5°.
 4. Jog at 5 %, then Vacuum ON and OFF.
 

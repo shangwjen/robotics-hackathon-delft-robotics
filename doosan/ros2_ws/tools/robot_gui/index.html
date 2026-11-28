@@ -90,10 +90,11 @@
         <button id="btnTest">Test connection</button>
         <button id="btnConnect" class="primary">Connect</button>
         <button id="btnDisconnect">Disconnect</button>
+        <button id="btnReconnect" title="Reset the robot if it is stopped, restart the driver, connect again">Reconnect</button>
         <label title="Show the robot in RViz at localhost:6080"><input type="checkbox" id="rviz"> RViz</label>
       </div>
       <div class="row">
-        <button id="btnServo" title="Servo on after power-up, or clear a protective stop">Servo on / reset</button>
+        <button id="btnServo" title="Clear a protective stop or recovery mode and servo on, step by step until STANDBY">Reset</button>
         <label>Speed override</label><input type="number" id="ovr" value="100" min="1" max="100">
         <button id="btnOvr">Set %</button>
       </div>
@@ -290,17 +291,23 @@ function showState() {
   if (s.connected && s.data_age !== null && s.data_age > (s.stale_after || 3)) { sb.style.display = ''; sb.textContent = `No robot data for ${Math.round(s.data_age)} s`; }
   else sb.style.display = 'none';
   const L = s.limits || {};
-  $('limitsNote').textContent = `Speed limits now (${s.target === 'sim' ? 'simulator' : 'real robot'}): joints ${L.jv} deg/s, linear ${L.lv} mm/s, jog ${L.jog}%.`;
+  const S = s.safety || {};
+  $('limitsNote').textContent = `Speed limits now (${s.target === 'sim' ? 'simulator' : 'real robot'}): joints ${L.jv} deg/s, linear ${L.lv} mm/s, jog ${L.jog}%.` +
+    (S.ws_min ? ` Workspace box (flange, mm): x ${S.ws_min[0]}..${S.ws_max[0]}, y ${S.ws_min[1]}..${S.ws_max[1]}, z ${S.ws_min[2]}..${S.ws_max[2]}; longest single move ${S.max_step} mm.` : '') +
+    (s.locked ? ` MOTION LOCKED: robot is in ${s.state_name}. Find what the tool touched, press "Reset", then jog slowly away.` : '');
+  $('limitsNote').style.color = s.locked ? '#c62828' : '';
   const j = s.joints || [], x = s.posx || [];
   AX.forEach((a, i) => $('nj' + i).textContent = fmt(j[i]));
   TX.forEach((a, i) => $('nx' + i).textContent = fmt(x[i]));
   $('moving').textContent = s.jogging ? `Jogging ${s.jogging}` : (s.data_age !== null && s.data_age > 3 ? `No position data for ${s.data_age} s` : '');
-  ['btnMove','vacOn','vacOff','btnServo','btnOvr','btnUseCurrent','btnSave'].forEach(id => $(id).disabled = !s.connected);
-  document.querySelectorAll('#jog button').forEach(b => b.disabled = !s.connected);
+  ['vacOn','vacOff','btnServo','btnOvr','btnUseCurrent','btnSave'].forEach(id => $(id).disabled = !s.connected);
+  $('btnMove').disabled = !s.connected || s.locked;
+  document.querySelectorAll('#jog button').forEach(b => b.disabled = !s.connected || s.locked);
   // Connected to the other target than the one ticked: Connect switches (stops the running driver first).
   const b = $('btnConnect'), sel = target(), sw = s.connected && s.target && s.target !== sel;
   b.textContent = sw ? (sel === 'real' ? 'Switch to real robot' : 'Switch to simulator') : 'Connect';
   b.disabled = s.connecting || (s.connected && !sw);
+  $('btnReconnect').disabled = !!s.connecting;
 }
 document.querySelectorAll('input[name=target]').forEach(r => r.onchange = showState);
 
@@ -404,8 +411,21 @@ $('btnConnect').onclick = () => {
   if (target() === 'real' && !confirm('Connect to the REAL robot at ' + $('host').value + '?' + sw + '\n\nMake sure the area around the robot is clear and the emergency stop is within reach.')) return;
   post('connect', {target:target(), host:$('host').value, rviz:$('rviz').checked});
 };
-$('btnDisconnect').onclick = () => post('disconnect');
-$('btnServo').onclick = () => post('servo_on');
+$('btnDisconnect').onclick = () => {
+  if (state.connected && state.locked && state.target === 'real') {
+    if (!confirm('The robot is in ' + state.state_name + ' (protective stop).\n\nDisconnecting now leaves the controller in RECOVERY, and Connect will fail until the stop is cleared on the pendant.\n\nBetter: press "Reset" first (or use Reconnect, which resets first).\n\nDisconnect anyway?')) return;
+    return post('disconnect', {force:true});
+  }
+  post('disconnect');
+};
+$('btnServo').onclick = () => {
+  if (state.target === 'real' && !confirm('Reset the REAL robot (clear the stop and servo on)?\n\nFirst make sure whatever caused the stop is cleared and nobody is in the robot\'s reach.')) return;
+  post('reset');
+};
+$('btnReconnect').onclick = () => {
+  if (target() === 'real' && !confirm('Reconnect to the REAL robot at ' + $('host').value + '?\n\nIf the robot is stopped this first tries Reset, then restarts the driver.\nKeep the emergency stop within reach.')) return;
+  post('reconnect', {target:target(), host:$('host').value, rviz:$('rviz').checked});
+};
 $('btnOvr').onclick = () => post('speed', {pct:Number($('ovr').value)});
 $('vacOn').onclick = () => post('vacuum', {on:true});
 $('vacOff').onclick = () => post('vacuum', {on:false});

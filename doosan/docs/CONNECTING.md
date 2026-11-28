@@ -72,7 +72,7 @@ All service names start with `/dsr01/`.
 | Button | ROS 2 call | Notes |
 |---|---|---|
 | Test connection | (TCP test to port 12345) or `system/get_robot_state` | Uses the TCP test if no driver is running yet |
-| Servo on / reset | `system/set_robot_control` | SERVO_ON (3), or RESET_SAFE_STOP (2) after a protective stop |
+| Reset | `system/set_robot_control` | step by step: RESET_SAFE_STOP (2), RESET_RECOVERY (7), SERVO_ON (3) until STANDBY |
 | Move (joints) | `motion/move_joint` | Switches to AUTONOMOUS mode first (`system/set_robot_mode` = 1). Non-blocking (`sync_type=1`), then the panel watches until the move ends |
 | Move (tool position) | `motion/move_line` | Same as above. Base or tool frame |
 | Jog (hold) | `motion/jog` with speed ±N %, then speed 0 on release | Switches to MANUAL mode first (= 0). The browser sends a keep-alive every 150 ms, and the jog stops if none arrives for 0.6 s |
@@ -121,7 +121,7 @@ On Linux the panel only listens on `127.0.0.1:8080`, so other machines on the ro
 
 - The robot is powered on and booted, with the main screen showing.
 - External (remote) control is allowed, as your cell requires. The pendant must not be holding control itself.
-- The e-stop is released. After connecting, press **Servo on / reset** in the panel if the state is SAFE_OFF.
+- The e-stop is released. After connecting, press **Reset** in the panel if the state is SAFE_OFF.
 - The pendant shows connection warnings, such as "Client T/P authentication failed" or "TCP connection refused". Read them together with the panel's `driver` log lines.
 
 ---
@@ -134,7 +134,7 @@ On Linux the panel only listens on `127.0.0.1:8080`, so other machines on the ro
 | Test connection TIMEOUT | ③ network | Same as above. Check the controller is on |
 | Test connection refused | ④ controller | Wait for it to boot, close other clients, restart the controller |
 | `Connecting failure.. retry` and "authentication failed" on the pendant | ③→④ login | On the Mac: use Linux. On Linux: check external control on the pendant, and that no other client is connected |
-| Connected, but moves FAILED | ④ robot state | Read the alarm line in the log. Servo on / reset. Check the e-stop |
+| Connected, but moves FAILED | ④ robot state | Read the alarm line in the log. Reset. Check the e-stop |
 | "No robot data" badge | ③ link lost | Cable, or the controller dropped the client. Reconnect |
 
 Every session's full log is saved in `ros2_ws/gui_logs/`. Send the newest file when you report a problem.

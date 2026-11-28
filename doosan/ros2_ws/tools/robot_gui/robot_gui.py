@@ -18,6 +18,20 @@ What it shows in the log, live:
 Safety: speeds are limited on the server side (lower limits for the real robot), jog only
 moves while you hold the button and stops by itself if the browser goes quiet, and the
 STOP button (or the Esc key) sends a quick stop. Keep the pendant's emergency stop within reach.
+
+Safety guards added after the 28 Nov protective stop (all checked here on the server, so
+they hold whatever the browser sends):
+  * motion lock: no jog or move unless the robot is in STANDBY and position data is fresh.
+    After a protective stop the panel says so and waits for "Reset".
+  * workspace box: every move target (flange position, base frame) must be inside
+    --ws-min/--ws-max, joint targets inside --joint-min/--joint-max. Jog stops by itself when
+    it leaves the box (you can still jog back in).
+  * step cap on the real robot: one move may go at most --real-max-step mm / --real-max-joint-step deg.
+  * auto-stop: a running jog or move is stopped when position data stops arriving or the driver goes away.
+  * Disconnect during a protective stop asks first (it leaves the controller in RECOVERY and
+    the next Connect fails until the stop is cleared on the pendant).
+  * connection problems the controller reports (pendant holds control, robot in RECOVERY)
+    are explained in plain words.
 """
 import argparse
 import collections
@@ -32,6 +46,8 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import rclpy
@@ -60,11 +76,11 @@ ROBOT_STATES = {0: 'INITIALIZING', 1: 'STANDBY', 2: 'MOVING', 3: 'SAFE_OFF', 4: 
                 5: 'SAFE_STOP', 6: 'EMERGENCY_STOP', 7: 'HOMING', 8: 'RECOVERY',
                 9: 'SAFE_STOP2', 10: 'SAFE_OFF2', 15: 'NOT_READY'}
 STATE_HINTS = {
-    3: 'Servo is off. Press "Servo on / reset" (or Servo On on the pendant).',
-    5: 'Protective stop (e.g. collision). Press "Servo on / reset" to clear it.',
-    6: 'Emergency stop is pressed. Release it, then press "Servo on / reset".',
-    9: 'Protective stop. Press "Servo on / reset" to clear it.',
-    10: 'Servo is off. Press "Servo on / reset".',
+    3: 'Servo is off. Press "Reset" (or Servo On on the pendant).',
+    5: 'Protective stop (e.g. collision). Press "Reset" to clear it.',
+    6: 'Emergency stop is pressed. Release it, then press "Reset".',
+    9: 'Protective stop. Press "Reset" to clear it.',
+    10: 'Servo is off. Press "Reset".',
 }
 ROBOT_MODES = {0: 'MANUAL', 1: 'AUTONOMOUS', 2: 'MEASURE'}
 ERR_LEVEL = {1: 'INFO', 2: 'WARN', 3: 'ERROR'}
@@ -75,6 +91,40 @@ JOG_AXES = ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'X', 'Y', 'Z', 'RX', 'RY', 'RZ']
 QUICK_STOP = 1          # DR_QSTOP: stop category 2, no STO
 SERVO_ON = 3            # CONTROL_RESET_SAFET_OFF / CONTROL_SERVO_ON
 RESET_SAFE_STOP = 2     # CONTROL_RESET_SAFE_STOP
+RESET_RECOVERY = 7      # CONTROL_RESET_RECOVERY: leave recovery mode
+# REST API jobs: the thread running a request collects the activities and log lines it makes.
+JOB = threading.local()
+STANDBY, MOVING = 1, 2
+STOP_STATES = (3, 5, 6, 8, 9, 10)   # SAFE_OFF, SAFE_STOP, EMERGENCY_STOP, RECOVERY, SAFE_STOP2, SAFE_OFF2
+# Lines from the driver that mean something specific to the person at the robot.
+DRIVER_HINTS = [
+    ('MONITORING_ACCESS_CONTROL_DENY',
+     'The controller REFUSED control to this laptop: the teach pendant has control. On the pendant, '
+     'clear any alarm, leave Recovery, turn servo on, and hand control to the external device '
+     '(remote / auto mode). Then press Connect again.'),
+    ('STATE_RECOVERY',
+     'The robot is in RECOVERY mode (it was disconnected during a protective stop). Finish the recovery '
+     'on the pendant: jog the tool clear if it touches something, confirm the alarm, servo on.'),
+    ('INITIAL STATE CALL FAILURE',
+     'The driver could not take over the controller (see the reason above). Retrying Connect will not '
+     'help until the pendant shows STANDBY and has released control.'),
+]
+
+
+def zyz_matrix(a, b, c):
+    """Doosan posx orientation (A, B, C) in degrees, ZYZ Euler, as a 3x3 rotation matrix."""
+    a, b, c = (math.radians(v) for v in (a, b, c))
+    ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
+    return [[ca * cb * cc - sa * sc, -ca * cb * sc - sa * cc, ca * sb],
+            [sa * cb * cc + ca * sc, -sa * cb * sc + ca * cc, sa * sb],
+            [-sb * cc, sb * sc, cb]]
+
+
+def floats(text, n):
+    v = [float(x) for x in str(text).split(',')]
+    if len(v) != n:
+        raise argparse.ArgumentTypeError(f'expected {n} comma-separated numbers, got "{text}"')
+    return v
 
 
 # ----------------------------------------------------------------------------------------
@@ -94,6 +144,9 @@ class Hub:
         now = time.time()
         stamp = datetime.datetime.fromtimestamp(now).strftime('%H:%M:%S.%f')[:-3]
         entry = {'t': stamp, 'src': source, 'lvl': level, 'msg': str(text).rstrip()}
+        cap = getattr(JOB, 'lines', None)
+        if cap is not None:
+            cap.append(entry)
         with self.lock:
             self.lines.append(entry)
             self.file.write(f"{stamp} {level:5} {source:7} {entry['msg']}\n")
@@ -146,6 +199,12 @@ class Robot(Node):
         self.act_seq = 0
         self.move_act = None           # the move currently being watched
         self.stale_warned = False
+        self.jog_violation = 0.0        # how far outside the limits the jog started (may jog back in)
+        self.hinted = set()             # driver hints already shown for this connect
+        self.autostop_busy = False
+        self.resetting = False
+        self.last_connect = None        # (target, host, rviz) of the last Connect, for Reconnect
+        self.acts = collections.OrderedDict()   # recent activities by id (REST API)
 
         self.create_subscription(Log, '/rosout', self.on_rosout, 200, callback_group=self.cbg)
         self.create_subscription(JointState, f'{self.ns}/joint_states', self.on_joints, 10,
@@ -201,6 +260,12 @@ class Robot(Node):
         self.act_seq += 1
         a = {'id': self.act_seq, 'label': label, 'status': 'waiting', 't0': time.time(),
              'phase_t0': time.time(), 'timeout': timeout, 'detail': ''}
+        self.acts[a['id']] = a
+        while len(self.acts) > 300:
+            self.acts.popitem(last=False)
+        ids = getattr(JOB, 'acts', None)
+        if ids is not None:
+            ids.append(a['id'])
         self.push_act(a)
         return a
 
@@ -262,6 +327,81 @@ class Robot(Node):
             return top
         return max(value, 0.1)
 
+    # ---------------- safety ----------------
+    def blocked(self, what, act=None):
+        """Reason motion is not allowed right now, or None. Logs and marks the activity."""
+        s = self.st
+        why = None
+        if not s['connected']:
+            why = 'not connected to a driver'
+        elif s['state'] is None:
+            why = 'robot state unknown yet (wait a second)'
+        elif s['state'] in STOP_STATES:
+            why = (f'robot is in {ROBOT_STATES.get(s["state"], s["state"])}. ' +
+                   STATE_HINTS.get(s['state'], 'Clear it on the pendant first.'))
+        elif s['state'] not in (STANDBY, MOVING):
+            why = f'robot is in {ROBOT_STATES.get(s["state"], s["state"])}, not STANDBY'
+        elif not s['last_data'] or time.time() - s['last_data'] > self.args.stale_after:
+            why = 'no fresh position data from the driver (connection may be lost)'
+        if why:
+            self.log('ERROR', f'BLOCKED {what}: {why}', 'safety')
+            a = act or self.act_begin(f'{what} (blocked)', 1)
+            self.act_set(a, 'failed', f'blocked: {why}')
+        return why
+
+    def reject(self, what, why):
+        self.log('ERROR', f'BLOCKED {what}: {why}', 'safety')
+        a = self.act_begin(f'{what} (blocked)', 1)
+        self.act_set(a, 'failed', f'blocked: {why}')
+
+    def joint_violation(self, joints):
+        """Degrees by which joints are outside the soft limits (0 = inside)."""
+        lo, hi = self.args.joint_min, self.args.joint_max
+        return max([0.0] + [max(l - v, v - h) for v, l, h in zip(joints, lo, hi)])
+
+    def box_violation(self, xyz):
+        """mm by which a flange position is outside the workspace box (0 = inside)."""
+        lo, hi = self.args.ws_min, self.args.ws_max
+        return max([0.0] + [max(l - v, v - h) for v, l, h in zip(xyz, lo, hi)])
+
+    def violation(self):
+        v = 0.0
+        if self.st['joints']:
+            v = max(v, self.joint_violation(self.st['joints']))
+        if self.st['posx']:
+            v = max(v, self.box_violation(self.st['posx'][:3]))
+        return v
+
+    def on_protective_stop(self, name):
+        self.log('ERROR', f'Protective stop ({name}): motion is LOCKED in this panel until the robot is '
+                          'back in STANDBY. Do not just retry the same jog: find what the tool touched. '
+                          'Press "Reset" (or clear it on the pendant), then jog slowly away.', 'safety')
+        self.log('INFO', 'Vacuum is left as it is on purpose (switching it off could drop a held brick).', 'safety')
+        with self.jog_lock:
+            if self.jog_axis is not None:
+                ja = getattr(self, 'jog_act', None)
+                if ja is not None:
+                    self.act_set(ja, 'stopped', f'protective stop ({name})')
+                    self.jog_act = None
+                self.jog_axis, self.st['jogging'] = None, None
+        m, self.move_act = self.move_act, None
+        if m is not None:
+            self.act_set(m, 'failed', f'protective stop ({name})')
+
+    def auto_stop(self, why):
+        if self.autostop_busy:
+            return
+        self.autostop_busy = True
+        try:
+            self.log('ERROR', f'AUTO-STOP: {why}. Stopping jog / move.', 'safety')
+            self.stop_jog(f'auto-stop: {why}')
+            m, self.move_act = self.move_act, None
+            if m is not None:
+                self.act_set(m, 'stopped', f'auto-stop: {why}')
+            self.call(MoveStop, 'motion/move_stop', 3.0, stop_mode=QUICK_STOP)
+        finally:
+            self.autostop_busy = False
+
     # ---------------- subscriptions ----------------
     def on_rosout(self, msg):
         if msg.name == self.get_name() or msg.name.endswith('m1013_control_panel'):
@@ -305,6 +445,13 @@ class Robot(Node):
                 self.log('OK', f'Driver is up: connected to {self.st["target_detail"]}.')
             elif not self.connecting:
                 self.log('WARN', 'Driver went away (its services are no longer available).')
+                if self.jog_axis is not None or self.move_act is not None:
+                    self.log('ERROR', 'A jog or move was running when the driver went away. The controller '
+                                      'stops motion when the connection drops, but CHECK THE ROBOT.', 'safety')
+                    self.jog_axis, self.st['jogging'] = None, None
+                    m, self.move_act = self.move_act, None
+                    if m is not None:
+                        self.act_set(m, 'failed', 'driver went away')
                 self.st.update(state=None, mode=None, posx=None)
         if ready:
             self.poll_one('state', GetRobotState, 'system/get_robot_state', {})
@@ -314,6 +461,9 @@ class Robot(Node):
             if age > self.args.stale_after and not self.stale_warned:
                 self.stale_warned = True
                 self.log('WARN', f'No position data from the driver for {age:.0f} s (connection may be lost).')
+                if self.jog_axis is not None or self.move_act is not None:
+                    threading.Thread(target=self.auto_stop, args=(f'no position data for {age:.0f} s',),
+                                     daemon=True).start()
             elif age < 1 and self.stale_warned:
                 self.stale_warned = False
                 self.log('OK', 'Position data is arriving again.')
@@ -346,6 +496,11 @@ class Robot(Node):
                 self.log(lvl, f'Robot state: {prev} -> {name}', 'robot')
                 if new in STATE_HINTS:
                     self.log('WARN', STATE_HINTS[new], 'robot')
+                if new in STOP_STATES:
+                    self.on_protective_stop(name)
+                elif old in STOP_STATES and new == STANDBY:
+                    self.log('OK', 'Robot is back in STANDBY: motion unlocked. Jog slowly away from '
+                                   'whatever caused the stop before doing anything else.', 'safety')
             self.st['state'] = new
         elif key == 'mode':
             new = int(res.robot_mode)
@@ -398,6 +553,9 @@ class Robot(Node):
         s['connecting'] = self.connecting
         s['data_age'] = round(time.time() - s['last_data'], 1) if s['last_data'] else None
         s['suction_output'] = self.args.suction_output
+        s['locked'] = s['state'] in STOP_STATES
+        s['safety'] = {'ws_min': self.args.ws_min, 'ws_max': self.args.ws_max,
+                       'max_step': self.args.real_max_step if s['target'] == 'real' else self.args.sim_max_step}
         return s
 
     # ---------------- connection ----------------
@@ -470,6 +628,7 @@ class Robot(Node):
             self.connecting = False
 
     def _connect(self, target, host, rviz):
+        self.last_connect = (target, host, rviz)
         host = EMU if target == 'sim' else host
         label = 'simulator' if target == 'sim' else f'real robot at {host}'
         self.log('CMD', f'> Connect to {label}', 'cmd')
@@ -528,6 +687,7 @@ class Robot(Node):
                                  'brick scene); the panel then attaches to it or starts it itself.')
         self.stop_driver()
         self.kill_stray_drivers()
+        self.hinted = set()
         self.log('INFO', f'Starting the Doosan driver: {launch}')
         self.st['target'] = target
         self.driver = subprocess.Popen(['bash', '-c', ROS_ENV + 'exec ' + launch],
@@ -584,13 +744,26 @@ class Robot(Node):
             m = ROS_LOG_LINE.search(line)
             if m and m.group(2) in self.rosout_names:
                 continue
+            for key, hint in DRIVER_HINTS:
+                if key in line and key not in self.hinted:
+                    self.hinted.add(key)
+                    self.log('WARN', hint, 'safety')
             low = line.lower()
             lvl = 'ERROR' if any(w in low for w in ('error', 'fail', 'not found', 'no such file', 'refused', 'timeout')) else 'WARN' if 'warn' in low else 'INFO'
             self.log(lvl, line, 'driver')
         self.log('INFO', f'Driver process ended (exit code {proc.wait()}).', 'driver')
 
-    def disconnect(self):
+    def disconnect(self, force=False):
         self.log('CMD', '> Disconnect', 'cmd')
+        s = self.st['state']
+        if (self.st['connected'] and s in STOP_STATES and self.st['target'] == 'real' and not force):
+            self.log('WARN', f'Not disconnecting: the robot is in {ROBOT_STATES.get(s, s)}. Disconnecting now '
+                             'puts the controller into RECOVERY and the next Connect will fail until the stop '
+                             'is cleared on the pendant. Press "Reset" first, or confirm Disconnect '
+                             'anyway.', 'safety')
+            a = self.act_begin('Disconnect', 1)
+            self.act_set(a, 'failed', 'blocked: robot is in a protective stop: reset first, or disconnect with force')
+            return
         self.stop_jog('disconnect')
         if self.driver is None or self.driver.poll() is not None:
             if self.driver_ready():
@@ -653,13 +826,27 @@ class Robot(Node):
         lim = self.limits()
         vel = self.clamp('Joint speed', vel, lim['jv'])
         acc = self.clamp('Joint acceleration', acc, lim['jv'] * 2)
-        if not self.ensure_mode(1):
-            return
         j = [float(v) for v in joints]
         kind = 'by' if relative else 'to'
+        what = f'movej {kind} [{", ".join(f"{v:g}" for v in j)}]'
+        if len(j) != 6 or any(math.isnan(v) or math.isinf(v) for v in j):
+            return self.reject(what, 'need six numbers')
+        if self.blocked(what):
+            return
         now = self.st['joints']
-        target = [a + b for a, b in zip(now, j)] if (relative and now) else (None if relative else j)
-        dist = max(abs(v) for v in j) if relative else (max(abs(a - b) for a, b in zip(now, j)) if now else 180)
+        if not now:
+            return self.reject(what, 'current joint angles unknown')
+        target = [a + b for a, b in zip(now, j)] if relative else j
+        dist = max(abs(a - b) for a, b in zip(now, target))
+        if self.joint_violation(target) > 0:
+            return self.reject(what, f'target {["%.0f" % v for v in target]} is outside the joint limits '
+                                     f'{self.args.joint_min} .. {self.args.joint_max} (see --joint-min/--joint-max)')
+        step = self.args.real_max_joint_step if self.st['target'] == 'real' else self.args.sim_max_joint_step
+        if dist > step:
+            return self.reject(what, f'one joint would turn {dist:.0f} deg in one move; the limit is {step:g} deg '
+                                     'on this target. Move in smaller steps (or raise --real-max-joint-step).')
+        if not self.ensure_mode(1):
+            return
         ok, a = self.command(f'movej {kind} [{", ".join(f"{v:g}" for v in j)}] deg at {vel:g} deg/s',
                              MoveJoint, 'motion/move_joint', pos=j, vel=vel, acc=acc, time=0.0, radius=0.0,
                              mode=1 if relative else 0, blend_type=0, sync_type=1)
@@ -670,16 +857,35 @@ class Robot(Node):
         lim = self.limits()
         vel = self.clamp('Linear speed', vel, lim['lv'])
         acc = self.clamp('Linear acceleration', acc, lim['lv'] * 2)
-        if not self.ensure_mode(1):
-            return
         p = [float(v) for v in pose]
         kind = 'by' if relative else 'to'
         frame = 'tool' if ref == 1 else 'base'
+        what = f'movel {kind} [{", ".join(f"{v:g}" for v in p)}] ({frame} frame)'
+        if len(p) != 6 or any(math.isnan(v) or math.isinf(v) for v in p):
+            return self.reject(what, 'need six numbers')
+        if self.blocked(what):
+            return
         now = self.st['posx']
-        if relative:
-            dist = math.dist(p[:3], (0, 0, 0))
+        if not now:
+            return self.reject(what, 'current tool position unknown')
+        if not relative:
+            xyz = p[:3]
+        elif ref == 1:
+            R = zyz_matrix(*now[3:6])
+            xyz = [now[i] + sum(R[i][k] * p[k] for k in range(3)) for i in range(3)]
         else:
-            dist = math.dist(p[:3], now[:3]) if now else 1500
+            xyz = [now[i] + p[i] for i in range(3)]
+        dist = math.dist(xyz, now[:3])
+        out = self.box_violation(xyz)
+        if out > 0:
+            return self.reject(what, f'target x={xyz[0]:.0f} y={xyz[1]:.0f} z={xyz[2]:.0f} mm is {out:.0f} mm outside '
+                                     f'the workspace box {self.args.ws_min} .. {self.args.ws_max} (see --ws-min/--ws-max)')
+        step = self.args.real_max_step if self.st['target'] == 'real' else self.args.sim_max_step
+        if dist > step:
+            return self.reject(what, f'the tool would travel {dist:.0f} mm in one move; the limit is {step:g} mm '
+                                     'on this target. Move in smaller steps (or raise --real-max-step).')
+        if not self.ensure_mode(1):
+            return
         ok, a = self.command(f'movel {kind} [{", ".join(f"{v:g}" for v in p)}] mm/deg ({frame} frame) at {vel:g} mm/s',
                              MoveLine, 'motion/move_line', pos=p, vel=[vel, 30.0], acc=[acc, 60.0], time=0.0,
                              radius=0.0, ref=int(ref), mode=1 if relative else 0, blend_type=0, sync_type=1)
@@ -732,6 +938,128 @@ class Robot(Node):
             self.act_set(m, 'stopped', 'STOP pressed')
         self.command('STOP (quick stop)', MoveStop, 'motion/move_stop', timeout=3.0, stop_mode=QUICK_STOP)
 
+    def wait_state_change(self, old, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            time.sleep(0.25)
+            if self.st['state'] != old or not self.st['connected']:
+                return self.st['state']
+        return self.st['state']
+
+    def reset(self):
+        """Bring the robot back to STANDBY step by step: clear a protective stop, leave recovery
+        mode, servo on. Each step waits for the controller to change state before the next."""
+        self.log('CMD', '> Reset (clear protective stop / recovery, servo on)', 'cmd')
+        if self.resetting:
+            self.log('WARN', 'Reset is already running.')
+            return False
+        a = self.act_begin('Reset', 25)
+        if not self.st['connected']:
+            self.log('ERROR', 'Reset needs a connected driver. If Connect fails because the robot is in RECOVERY '
+                              'or the pendant holds control, clear it on the pendant first, then press Reconnect.')
+            self.act_set(a, 'failed', 'not connected')
+            return False
+        self.resetting = True
+        try:
+            self.stop_jog('reset', quiet=True)
+            m, self.move_act = self.move_act, None
+            if m is not None:
+                self.act_set(m, 'stopped', 'reset')
+            tried = collections.Counter()
+            for _ in range(8):
+                ok, res = self.call(GetRobotState, 'system/get_robot_state', self.args.timeout)
+                if not ok:
+                    self.act_set(a, 'failed', f'cannot read robot state: {res}')
+                    self.log('ERROR', f'Reset: cannot read the robot state ({res}).', 'safety')
+                    return False
+                s = int(res.robot_state)
+                self.st['state'] = s
+                name = ROBOT_STATES.get(s, str(s))
+                if s == STANDBY:
+                    self.log('OK', 'Reset done: robot is in STANDBY. Jog slowly away from whatever caused the stop.', 'safety')
+                    self.act_set(a, 'ok', 'robot in STANDBY')
+                    return True
+                if s == 6:
+                    self.log('ERROR', 'Reset: the EMERGENCY STOP is pressed. Release it (twist) on the pendant / '
+                                      'e-stop box, then press Reset again.', 'safety')
+                    self.act_set(a, 'failed', 'emergency stop pressed')
+                    return False
+                if s in (5, 9):
+                    step, ctrl = 'clear protective stop', RESET_SAFE_STOP
+                elif s in (3, 10):
+                    step, ctrl = 'servo on', SERVO_ON
+                elif s == 8:
+                    step, ctrl = 'leave recovery mode', RESET_RECOVERY
+                else:   # INITIALIZING, MOVING, TEACHING, HOMING, NOT_READY: wait for it to settle
+                    self.log('INFO', f'Reset: robot is {name}, waiting ...', 'safety')
+                    self.wait_state_change(s, 3.0)
+                    continue
+                tried[step] += 1
+                if tried[step] > 2:
+                    break
+                self.act_set(a, 'waiting', f'{name}: {step}')
+                ok, res = self.call(SetRobotControl, 'system/set_robot_control', self.args.timeout,
+                                    robot_control=ctrl)
+                if ok:
+                    self.log('INFO', f'Reset: {name} -> {step} (sent)', 'safety')
+                else:
+                    self.log('WARN', f'Reset: {step} was refused in {name} '
+                                     f'({res if isinstance(res, str) else "success=false"}).', 'safety')
+                    if not isinstance(res, str):
+                        self.report_last_alarm()
+                self.wait_state_change(s, 5.0)
+            s = self.st['state']
+            name = ROBOT_STATES.get(s, str(s))
+            self.log('ERROR', f'Reset did not reach STANDBY (robot is still {name}). The cause may still be there '
+                              '(tool pressed against something, or the pendant holds control). Check the pendant: '
+                              'confirm the alarm there, servo on, then press Reset or Reconnect.', 'safety')
+            self.act_set(a, 'failed', f'still {name}')
+            return False
+        finally:
+            self.resetting = False
+
+    def reconnect(self, target=None, host=None, rviz=None):
+        """Restart the driver cleanly: reset the robot first if it is stopped (so the controller is
+        not left in RECOVERY), stop every driver, give the controller time to drop the old session,
+        then connect again."""
+        last = self.last_connect or ('sim', '', False)
+        target = target or last[0]
+        host = host or last[1]
+        rviz = last[2] if rviz is None else rviz
+        self.log('CMD', f'> Reconnect ({"simulator" if target == "sim" else "real robot " + host})', 'cmd')
+        if self.connecting:
+            self.log('WARN', 'Already connecting, please wait.')
+            return
+        if self.st['connected'] and self.st['state'] in STOP_STATES:
+            self.log('INFO', 'Robot is stopped: trying Reset first, so the controller is not left in RECOVERY.', 'safety')
+            if not self.reset():
+                self.log('WARN', 'Reset failed; reconnecting anyway (clear the stop on the pendant if Connect fails).', 'safety')
+        self.connecting = True
+        a = self.act_begin('Reconnect: stopping the driver', 20)
+        try:
+            self.stop_jog('reconnect', quiet=True)
+            m, self.move_act = self.move_act, None
+            if m is not None:
+                self.act_set(m, 'stopped', 'reconnect')
+                self.call(MoveStop, 'motion/move_stop', 3.0, stop_mode=QUICK_STOP)
+            self.stop_driver()
+            self.kill_all_drivers()
+            t0 = time.time()
+            while self.driver_ready() and time.time() - t0 < 10:
+                time.sleep(0.5)
+            if self.driver_ready():
+                self.log('ERROR', 'The old driver did not stop within 10 s; stop it with ./run.sh stop and try again.')
+                self.act_set(a, 'failed', 'old driver did not stop')
+                return
+            self.st.update(connected=False, state=None, mode=None, posx=None, joints=None, last_data=0.0)
+            wait = self.args.reconnect_wait
+            self.log('INFO', f'Driver stopped. Waiting {wait:g} s so the controller releases the old session ...')
+            self.act_set(a, 'ok', 'old driver stopped')
+            time.sleep(wait)
+        finally:
+            self.connecting = False
+        self.connect(target, host, rviz)
+
     def servo_on(self):
         s = self.st['state']
         if s in (5, 9):
@@ -759,6 +1087,10 @@ class Robot(Node):
     def start_jog(self, axis, direction, pct, ref):
         lim = self.limits()
         pct = self.clamp('Jog speed', pct, lim['jog'])
+        if not 0 <= axis < len(JOG_AXES):
+            return self.reject('jog', f'unknown axis {axis}')
+        if self.blocked(f'jog {JOG_AXES[axis]}'):
+            return
         with self.jog_lock:
             if self.jog_axis is not None and self.jog_axis != axis:
                 self._jog_send(self.jog_axis, 0.0)
@@ -778,8 +1110,29 @@ class Robot(Node):
             self.act_set(a, 'jogging', 'moving while the button is held', timeout=0)
             self.jog_act = a
             self.jog_axis, self.jog_ref = axis, ref
+            self.jog_violation = self.violation()
+            if self.jog_violation > 0:
+                self.log('WARN', f'Robot is {self.jog_violation:.0f} outside the safety limits: you may only jog '
+                                 'back towards the inside; the jog stops if it goes further out.', 'safety')
             self.jog_last_keepalive = time.time()
             self.st['jogging'] = JOG_AXES[axis]
+
+    def jog_for(self, axis, direction, pct, ref, seconds):
+        """Jog for a fixed time, then stop (REST API: no button to hold). Capped by --api-max-jog-*."""
+        cap = self.args.api_max_jog_real if self.st['target'] == 'real' else self.args.api_max_jog_sim
+        seconds = float(seconds)
+        if not 0 < seconds <= cap:
+            return self.reject('jog_for', f'seconds must be more than 0 and at most {cap:g} on this target')
+        self.start_jog(axis, direction, pct, ref)
+        if self.jog_axis != axis:
+            return                              # blocked or refused (already logged)
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            if self.jog_axis != axis:          # auto-stop, STOP or protective stop
+                return
+            self.keepalive()
+            time.sleep(0.1)
+        self.stop_jog(f'{seconds:g} s jog finished')
 
     def keepalive(self):
         self.jog_last_keepalive = time.time()
@@ -805,36 +1158,185 @@ class Robot(Node):
                          f'< jog {JOG_AXES[axis]} stopped ({why})' + ('' if ok else f': FAILED {res}'), 'cmd')
 
     def jog_watchdog(self):
-        if self.jog_axis is not None and time.time() - self.jog_last_keepalive > 0.6:
+        if self.jog_axis is None:
+            return
+        if time.time() - self.jog_last_keepalive > 0.6:
             threading.Thread(target=self.stop_jog, args=('browser stopped sending "still held"',),
+                             daemon=True).start()
+            return
+        v = self.violation()
+        if v > self.jog_violation + 2.0:
+            self.jog_violation = 1e9          # one stop only
+            threading.Thread(target=self.auto_stop,
+                             args=(f'jog left the safety limits (workspace box / joint limits) by {v:.0f}',),
                              daemon=True).start()
 
 
 # ----------------------------------------------------------------------------------------
 # Web server
 # ----------------------------------------------------------------------------------------
-def make_handler(robot, hub, page):
-    actions = {
-        'test': lambda b: robot.test_connection(b.get('target', 'sim'), b.get('host', '').strip()),
-        'connect': lambda b: robot.connect(b.get('target', 'sim'), b.get('host', '').strip(),
-                                           bool(b.get('rviz', False))),
-        'disconnect': lambda b: robot.disconnect(),
-        'stop': lambda b: robot.stop(),
-        'servo_on': lambda b: robot.servo_on(),
-        'movej': lambda b: robot.movej(b['joints'], b['vel'], b['acc'], bool(b.get('relative'))),
-        'movel': lambda b: robot.movel(b['pose'], b['vel'], b['acc'], bool(b.get('relative')),
-                                       int(b.get('ref', 0))),
-        'vacuum': lambda b: robot.vacuum(bool(b.get('on'))),
-        'speed': lambda b: robot.speed_override(b.get('pct', 100)),
-        'jog': lambda b: robot.start_jog(int(b['axis']), int(b['dir']), b['pct'], int(b.get('ref', 0))),
-        'jog_keepalive': lambda b: robot.keepalive(),
-        'jog_stop': lambda b: robot.stop_jog('button released'),
-        'note': lambda b: hub.log('note', 'NOTE', b.get('text', '')),
-    }
-    slow = {'connect', 'test', 'disconnect', 'movej', 'movel'}          # run in the background, answer at once
+API_DOCS = {
+    'test': '{"target": "sim"|"real", "host": "192.168.137.100"} check the controller is reachable',
+    'connect': '{"target": "sim"|"real", "host": "...", "rviz": false} start the driver (switches sim/real)',
+    'disconnect': '{"force": false} stop the driver; refused during a protective stop unless force',
+    'reconnect': '{"target", "host", "rviz"} (all optional: last ones) reset if stopped, restart driver, connect',
+    'reset': '{} clear protective stop / recovery, servo on, until STANDBY',
+    'servo_on': '{} single servo-on / reset step (prefer reset)',
+    'stop': '{} quick stop of any jog or move',
+    'movej': '{"joints": [6 deg], "vel": deg/s, "acc": deg/s2, "relative": false} waits until finished',
+    'movel': '{"pose": [x,y,z mm, a,b,c deg], "vel": mm/s, "acc": mm/s2, "relative": false, "ref": 0 base|1 tool}',
+    'jog_for': '{"axis": 0-11 (J1..J6, X..RZ), "dir": 1|-1, "pct": 5, "ref": 0|1, "seconds": 0.5} jog, then stop',
+    'jog': '{"axis", "dir", "pct", "ref"} start a held jog: send jog_keepalive every <0.5 s, then jog_stop',
+    'jog_keepalive': '{} keep a held jog going',
+    'jog_stop': '{} stop a held jog',
+    'vacuum': '{"on": true|false} suction output',
+    'speed': '{"pct": 1-100} controller speed override',
+    'note': '{"text": "..."} write a note into the log',
+}
+
+
+class Commands:
+    """Every panel command as a call with a result. Used by the REST API, the browser page and
+    the Python function API (m1013_api.py). The safety guards live in Robot, so all of them apply."""
+
+    def __init__(self, robot, hub):
+        self.robot, self.hub = robot, hub
+        self.jobs = collections.OrderedDict()
+        self.actions = {
+            'test': lambda b: robot.test_connection(b.get('target', 'sim'), b.get('host', '').strip()),
+            'connect': lambda b: robot.connect(b.get('target', 'sim'), b.get('host', '').strip(),
+                                               bool(b.get('rviz', False))),
+            'disconnect': lambda b: robot.disconnect(bool(b.get('force'))),
+            'stop': lambda b: robot.stop(),
+            'servo_on': lambda b: robot.servo_on(),
+            'reset': lambda b: robot.reset(),
+            'reconnect': lambda b: robot.reconnect(b.get('target'), (b.get('host') or '').strip() or None,
+                                                   b.get('rviz')),
+            'movej': lambda b: robot.movej(b['joints'], b['vel'], b['acc'], bool(b.get('relative'))),
+            'movel': lambda b: robot.movel(b['pose'], b['vel'], b['acc'], bool(b.get('relative')),
+                                           int(b.get('ref', 0))),
+            'vacuum': lambda b: robot.vacuum(bool(b.get('on'))),
+            'speed': lambda b: robot.speed_override(b.get('pct', 100)),
+            'jog': lambda b: robot.start_jog(int(b['axis']), int(b['dir']), b['pct'], int(b.get('ref', 0))),
+            'jog_for': lambda b: robot.jog_for(int(b['axis']), int(b['dir']), b['pct'], int(b.get('ref', 0)),
+                                               b.get('seconds', 0.5)),
+            'jog_keepalive': lambda b: robot.keepalive(),
+            'jog_stop': lambda b: robot.stop_jog('button released'),
+            'note': lambda b: hub.log('note', 'NOTE', b.get('text', '')),
+        }
+
+    def act_public(self, a):
+        d = {k: a[k] for k in ('id', 'label', 'status', 'detail', 'timeout')}
+        d['elapsed'] = round(a.get('elapsed', time.time() - a['t0']), 2)
+        return d
+
+    def job_public(self, j):
+        robot = self.robot
+        acts = [self.act_public(robot.acts[i]) for i in j['acts'] if i in robot.acts]
+        d = {'job': j['id'], 'command': j['cmd'], 'done': j['done'].is_set(), 'error': j['error'],
+             'activities': acts, 'log': j['lines'][-60:], 'state': robot.public_state()}
+        bad = [a for a in acts if a['status'] in ('failed', 'timeout', 'stopped')]
+        running = [a for a in acts if a['status'] in ('waiting', 'moving', 'jogging')]
+        errors = [e for e in j['lines'] if e['lvl'] == 'ERROR']
+        if not d['done'] or (running and j['cmd'] != 'jog'):
+            d['ok'], code = None, 202
+        elif j['error']:
+            d['ok'], code = False, (400 if j['error'].startswith('bad input') else 500)
+            d['reason'] = j['error']
+        elif bad:
+            d['ok'] = False
+            st = bad[-1]['status']
+            code = 409 if bad[-1]['detail'].startswith('blocked') else 504 if st == 'timeout' else 422
+            d['reason'] = bad[-1]['detail']
+        elif not acts and errors:
+            d['ok'], code, d['reason'] = False, 422, errors[-1]['msg']
+        else:
+            d['ok'], code = True, 200
+        return code, d
+
+    def start_job(self, name, body):
+        if name not in self.actions:
+            raise KeyError(f'unknown command {name!r}')
+        hub = self.hub
+        j = {'id': uuid.uuid4().hex[:12], 'cmd': name, 'acts': [], 'lines': [], 'error': None,
+             'done': threading.Event(), 't0': time.time()}
+        self.jobs[j['id']] = j
+        while len(self.jobs) > 200:
+            self.jobs.popitem(last=False)
+
+        def work():
+            JOB.acts, JOB.lines = j['acts'], j['lines']
+            try:
+                self.actions[name](body)
+            except (KeyError, TypeError, ValueError) as e:
+                j['error'] = f'bad input: {type(e).__name__}: {e}'
+                hub.log('api', 'ERROR', f'< {name}: {j["error"]}')
+            except Exception as e:  # keep the panel alive whatever happens
+                j['error'] = f'{type(e).__name__}: {e}'
+                hub.log('api', 'ERROR', f'< {name}: {j["error"]}')
+            finally:
+                JOB.acts = JOB.lines = None
+                j['done'].set()
+        threading.Thread(target=work, daemon=True).start()
+        return j
+
+    def run(self, name, body=None, wait=None):
+        """Run a command and wait for its result. Returns (http-style code, result dict)."""
+        j = self.start_job(name, dict(body or {}))
+        j['done'].wait(self.robot.args.api_wait if wait is None else wait)
+        return self.job_public(j)
+
+    def limits_public(self):
+        robot = self.robot
+        a = robot.args
+        return {'now': robot.limits(), 'target': robot.st['target'],
+                'real': {'joint_vel': a.real_joint_vel, 'linear_vel': a.real_linear_vel, 'jog_pct': a.real_jog_pct,
+                         'max_step_mm': a.real_max_step, 'max_joint_step_deg': a.real_max_joint_step,
+                         'max_jog_for_s': a.api_max_jog_real},
+                'sim': {'joint_vel': a.sim_joint_vel, 'linear_vel': a.sim_linear_vel, 'jog_pct': a.sim_jog_pct,
+                        'max_step_mm': a.sim_max_step, 'max_joint_step_deg': a.sim_max_joint_step,
+                        'max_jog_for_s': a.api_max_jog_sim},
+                'workspace_mm': {'min': a.ws_min, 'max': a.ws_max},
+                'joint_limits_deg': {'min': a.joint_min, 'max': a.joint_max},
+                'stale_after_s': a.stale_after}
+
+
+def make_handler(robot, hub, page, api=None):
+    api = api or Commands(robot, hub)
+    actions, jobs = api.actions, api.jobs
+    act_public, job_public, start_job, limits_public = api.act_public, api.job_public, api.start_job, api.limits_public
+    slow = {'connect', 'test', 'disconnect', 'movej', 'movel', 'reset', 'reconnect', 'jog_for'}   # page: answer at once
+    token = robot.args.api_token
+
+    def api_index():
+        return {'name': 'M1013 control panel REST API', 'version': 1,
+                'auth': 'Authorization: Bearer <token>' if token else 'none (keep the panel reachable from this computer only)',
+                'get': {'/api/v1/status': 'connection, robot state, joints, tool pose, vacuum, limits',
+                        '/api/v1/limits': 'speed and safety limits in force',
+                        '/api/v1/log?n=200': 'recent log lines',
+                        '/api/v1/activities?n=50': 'recent commands and their results',
+                        '/api/v1/jobs/<job>': 'result of a command (for ?async=1)',
+                        '/api/v1/events': 'live stream (Server-Sent Events): log, state, act'},
+                'post': {name: API_DOCS.get(name, '') for name in actions},
+                'notes': 'POST /api/v1/<command> waits for the result (moves: until finished) and answers 200 ok, '
+                         '409 blocked by a safety guard, 422 failed, 504 timeout, 400 bad input. Add ?async=1 to '
+                         'answer at once with a job id (202), then GET /api/v1/jobs/<job>.'}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
+
+        def authorized(self, query):
+            if not token:
+                return True
+            h = self.headers.get('Authorization', '')
+            got = h[7:].strip() if h.startswith('Bearer ') else self.headers.get('X-API-Token', '')
+            cookie = self.headers.get('Cookie', '') or ''
+            got = got or query.get('token', [''])[0] or next(
+                (c.split('=', 1)[1] for c in cookie.split('; ') if c.startswith('panel_token=')), '')
+            return got == token
+
+        def send_json(self, code, obj):
+            self.send(code, json.dumps(obj))
 
         def log_message(self, *a):
             pass
@@ -849,8 +1351,49 @@ def make_handler(robot, hub, page):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path in ('/', '/index.html'):
+            url = urllib.parse.urlsplit(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            path = url.path.rstrip('/') or '/'
+            if not self.authorized(q):
+                return self.send(401, '{"error":"missing or wrong API token"}')
+            if path in ('/', '/index.html'):
+                if token and q.get('token'):
+                    # remember the token in a cookie so the page's own requests carry it
+                    data = page.encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Set-Cookie', f'panel_token={token}; HttpOnly; SameSite=Strict; Path=/')
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 return self.send(200, page, 'text/html; charset=utf-8')
+            try:
+                if path == '/api/v1':
+                    return self.send_json(200, api_index())
+                if path == '/api/v1/status':
+                    return self.send_json(200, robot.public_state())
+                if path == '/api/v1/limits':
+                    return self.send_json(200, limits_public())
+                if path == '/api/v1/log':
+                    n = max(1, min(3000, int(q.get('n', ['200'])[0])))
+                    with hub.lock:
+                        lines = list(hub.lines)[-n:]
+                    return self.send_json(200, lines)
+                if path == '/api/v1/activities':
+                    n = max(1, min(300, int(q.get('n', ['50'])[0])))
+                    return self.send_json(200, [act_public(a) for a in list(robot.acts.values())[-n:]])
+            except ValueError:
+                return self.send(400, '{"error":"n must be a number"}')
+            if path.startswith('/api/v1/jobs/'):
+                j = jobs.get(path.split('/')[-1])
+                if j is None:
+                    return self.send(404, '{"error":"unknown job"}')
+                return self.send_json(*job_public(j))
+            if path in ('/events', '/api/v1/events'):
+                return self.events()
+            self.path = path
             if self.path == '/log.txt':
                 with open(hub.path, 'rb') as f:
                     return self.send(200, f.read(), 'text/plain; charset=utf-8')
@@ -882,14 +1425,32 @@ def make_handler(robot, hub, page):
                 hub.unsubscribe(q)
 
         def do_POST(self):
-            name = self.path.rstrip('/').split('/')[-1]
-            if not self.path.startswith('/api/') or name not in actions:
-                return self.send(404, '{"error":"unknown command"}')
+            url = urllib.parse.urlsplit(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            name = url.path.rstrip('/').split('/')[-1]
+            if not self.authorized(q):
+                return self.send(401, '{"error":"missing or wrong API token"}')
+            if not url.path.startswith('/api/') or name not in actions:
+                return self.send(404, json.dumps({'error': 'unknown command', 'commands': sorted(actions)}))
             try:
                 n = int(self.headers.get('Content-Length', 0))
                 body = json.loads(self.rfile.read(n) or b'{}')
+                if not isinstance(body, dict):
+                    raise ValueError('not an object')
             except (ValueError, json.JSONDecodeError):
-                return self.send(400, '{"error":"bad request"}')
+                return self.send(400, '{"error":"bad request: send a JSON object"}')
+            if url.path.startswith('/api/v1/'):
+                if name != 'jog_keepalive':
+                    hub.log('api', 'INFO', f'REST {name} {json.dumps(body)[:200]} from {self.client_address[0]}')
+                j = start_job(name, body)
+                if q.get('async', ['0'])[0] in ('1', 'true', 'yes'):
+                    return self.send_json(202, {'job': j['id'], 'command': name, 'poll': f'/api/v1/jobs/{j["id"]}'})
+                try:
+                    wait = float(q.get('wait', [str(robot.args.api_wait)])[0])
+                except ValueError:
+                    wait = robot.args.api_wait
+                j['done'].wait(max(0.0, min(wait, 600.0)))
+                return self.send_json(*job_public(j))
 
             def run():
                 try:
@@ -907,7 +1468,7 @@ def make_handler(robot, hub, page):
     return Handler
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description='M1013 control panel (browser GUI with live log).')
     ap.add_argument('--http-port', type=int, default=8080)
     ap.add_argument('--bind', default='0.0.0.0', help='inside Docker; the Mac only exposes it on 127.0.0.1')
@@ -927,9 +1488,34 @@ def main():
     ap.add_argument('--sim-joint-vel', type=float, default=60.0)
     ap.add_argument('--sim-linear-vel', type=float, default=250.0)
     ap.add_argument('--sim-jog-pct', type=float, default=50.0)
+    # Safety limits (flange position in the robot base frame, mm; joints in degrees).
+    ap.add_argument('--ws-min', type=lambda t: floats(t, 3), default=[-1100.0, -1100.0, 100.0],
+                    help='workspace box minimum x,y,z (mm, flange, base frame). Raise z to stay above your table')
+    ap.add_argument('--ws-max', type=lambda t: floats(t, 3), default=[1100.0, 1100.0, 1300.0],
+                    help='workspace box maximum x,y,z (mm)')
+    ap.add_argument('--joint-min', type=lambda t: floats(t, 6), default=[-170.0, -95.0, -150.0, -355.0, -135.0, -355.0],
+                    help='soft joint limits, minimum J1..J6 (deg)')
+    ap.add_argument('--joint-max', type=lambda t: floats(t, 6), default=[170.0, 95.0, 150.0, 355.0, 135.0, 355.0],
+                    help='soft joint limits, maximum J1..J6 (deg)')
+    ap.add_argument('--real-max-step', type=float, default=150.0, help='longest single movel on the real robot, mm')
+    ap.add_argument('--real-max-joint-step', type=float, default=90.0, help='largest single movej on the real robot, deg')
+    ap.add_argument('--api-token', default=os.environ.get('PANEL_API_TOKEN', ''),
+                    help='if set, every request needs it (Authorization: Bearer <token>, or open the page '
+                         'once as /?token=<token>). Also read from PANEL_API_TOKEN')
+    ap.add_argument('--api-wait', type=float, default=180.0, help='longest a REST call waits for its result, s')
+    ap.add_argument('--api-max-jog-real', type=float, default=2.0, help='longest jog_for on the real robot, s')
+    ap.add_argument('--api-max-jog-sim', type=float, default=5.0, help='longest jog_for in the simulator, s')
+    ap.add_argument('--reconnect-wait', type=float, default=3.0,
+                    help='seconds Reconnect waits after stopping the driver before connecting again')
+    ap.add_argument('--sim-max-step', type=float, default=2000.0)
+    ap.add_argument('--sim-max-joint-step', type=float, default=360.0)
     ap.add_argument('--log-dir', default=os.path.join(os.path.dirname(os.path.dirname(HERE)), 'gui_logs'),
                     help='where session logs are saved (ros2_ws/gui_logs on your Mac)')
-    args = ap.parse_args()
+    return ap
+
+
+def main():
+    args = build_parser().parse_args()
 
     hub = Hub(args.log_dir)
     with open(os.path.join(HERE, 'index.html'), encoding='utf-8') as f:
@@ -955,6 +1541,8 @@ def main():
     server.daemon_threads = True
     hub.log('gui', 'OK', f'Control panel running: open http://localhost:{args.http_port} on your Mac '
                          f'(Ctrl+C here to quit). Log file: {hub.path}')
+    hub.log('gui', 'INFO', f'REST API: http://localhost:{args.http_port}/api/v1 lists the endpoints; '
+                           + ('token required.' if args.api_token else 'no token set (keep it local).'))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

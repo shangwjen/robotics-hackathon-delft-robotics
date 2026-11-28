@@ -118,8 +118,8 @@ ping 192.168.137.100
 
 **4. Connect.** Press **Connect** and confirm. This takes up to 60 s; the driver's lines appear in the log.
 - ✅ The header shows **Connected**, **REAL ROBOT** and a state.
-- If the state is **SAFE_OFF**, press **Servo on / reset**. The state should go to **STANDBY**.
-- If it is **EMERGENCY_STOP**, release the e-stop, then press **Servo on / reset**.
+- If the state is **SAFE_OFF**, press **Reset**. The state should go to **STANDBY**.
+- If it is **EMERGENCY_STOP**, release the e-stop, then press **Reset**.
 
 **5. First tiny move.** Tick **Relative**, set J1 = **5**, Speed **10**, and press **Move**.
 ✅ The row goes MOVING, then OK, J1 increases by 5, and the robot really turns 5°.
@@ -158,9 +158,9 @@ Z is the **flange** height (cup height + 150 mm tool). These values come from `r
 | Test connection: TIMEOUT | No network path to the controller | Check the cable, the Mac's Ethernet IP and subnet, and `ping` |
 | Test connection: refused | Controller reachable but not accepting | Wait for boot; disconnect other programs from it |
 | Connect: TIMEOUT after 60 s | Driver started but could not connect | Read the red `driver` lines; try `DRCF_VER=3 ./run.sh build` if the controller runs software 3.x |
-| State SAFE_OFF | Servo off | Press **Servo on / reset** |
-| State SAFE_STOP | Protective stop (e.g. collision) | Clear the cause, then **Servo on / reset** |
-| State EMERGENCY_STOP | E-stop pressed | Release it, then **Servo on / reset** |
+| State SAFE_OFF | Servo off | Press **Reset** |
+| State SAFE_STOP | Protective stop (e.g. collision) | Clear the cause, then **Reset** |
+| State EMERGENCY_STOP | E-stop pressed | Release it, then **Reset** |
 | Command FAILED | Controller refused it | Check the alarm line just below it in the log |
 | Command TIMEOUT | Controller did not answer in 5 s | Check the connection; press STOP if the robot moves |
 | Move TIMEOUT | Move did not finish in time | Look at the robot; press STOP |
@@ -195,3 +195,37 @@ Add these after the IP, for example `./run.sh gui 192.168.137.100 --real-joint-v
 | `ros2_ws/gui_logs/` | Saved session logs |
 | `run.sh` (`gui` command) | Starts the panel |
 | `docker-compose.yml` | Opens port 8080 for the panel |
+
+## REST API
+
+Every panel function is also available to other programs at `http://localhost:8080/api/v1`, with the same safety guards. See [REST-API.md](REST-API.md) and `ros2_ws/tools/robot_gui/api_client_example.py`.
+
+From Python, use the function API instead: `import m1013_api as robot; robot.connect("sim"); robot.move_by(dz=-20)`. See [FUNCTION-API.md](FUNCTION-API.md).
+
+## Safety guards
+
+Added after the protective stop on 28 Nov (alarm 7060 from the safety controller during a tool-frame jog with the vacuum on, then failed reconnects). The panel server checks all of these itself, whatever the browser sends:
+
+- **Motion lock.** Jog and Move only work when the robot is in STANDBY and position data is fresh. After a protective stop (SAFE_STOP, SAFE_OFF, EMERGENCY_STOP, RECOVERY) the jog and Move buttons are disabled and the panel says why.
+- **Workspace box.** Every move target (flange position, base frame) must be inside `--ws-min` / `--ws-max` (default x,y ±1100 mm, z 100 to 1300 mm). Joint targets must be inside `--joint-min` / `--joint-max`. A jog stops by itself when it leaves the box, but you can still jog back in. **Set the z minimum for your table**, for example `--ws-min -1100,-1100,450`.
+- **Step cap on the real robot.** One movel may go at most `--real-max-step` (150 mm). One movej may turn at most `--real-max-joint-step` (90°).
+- **Auto-stop.** A running jog or move is stopped if position data stops arriving for `--stale-after` seconds, or if the driver goes away.
+- **Disconnect during a stop asks first.** Disconnecting while the robot is in a protective stop leaves the controller in RECOVERY. The pendant then keeps control, and Connect fails with `MONITORING_ACCESS_CONTROL_DENY` / `INITIAL STATE CALL FAILURE` until the stop is cleared.
+
+`brick_pick_drop.py` has the same idea (see the safety block in `config/brick_task.yaml`). It checks every planned point against the workspace box before anything moves. It checks that the robot is in STANDBY before every step and stops on a protective stop. It has `dry_run: true` to print the plan only, a `max_speed_scale` cap, and `tool_name` so the controller knows the suction tool's weight.
+
+### Reset and Reconnect buttons
+
+- **Reset** takes the robot back to STANDBY one step at a time. It clears a protective stop, leaves recovery mode, then turns servo on, and waits for the controller after each step. It stops with a plain message if the emergency stop is pressed, or if a step is refused (for example when the tool is still pressed against something).
+- **Reconnect** restarts the connection cleanly. If the robot is stopped it tries Reset first, so the controller isn't left in RECOVERY. Then it stops every driver, waits `--reconnect-wait` seconds (3 by default) so the controller drops the old session, and connects again to the target and IP that are ticked.
+
+### After a protective stop
+
+1. Don't retry the same jog. Look at what the tool or brick touched.
+2. Press **Reset** in the panel, or confirm the alarm and servo on at the pendant.
+3. Jog slowly away from the contact at 1 to 5 %.
+4. If you already disconnected and Connect keeps failing with RECOVERY or ACCESS_CONTROL_DENY, finish the recovery on the pendant first. That means jog the tool clear, confirm the alarm, servo on, and hand control back to the external device. Then press Connect.
+
+### Tool weight (recommended)
+
+Collision detection compares the motor torques with what it expects. If the controller doesn't know the suction tool and brick are there, it can trip on its own (or react late). On the pendant, register the tool's weight and centre of mass (Workcell / Tool weight), and set the TCP. Then put that name in `tool_name` in `brick_task.yaml`.
