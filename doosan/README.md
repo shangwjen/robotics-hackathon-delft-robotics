@@ -45,15 +45,28 @@ A suction tool on the flange picks a 20 x 10 x 8 cm brick from one table and dro
 
 ## MoveIt (self-collision-free moves)
 
+MoveIt is an add-on to a running driver (simulator or real robot):
+
 ```bash
-./run.sh brick moveit:=true   # terminal 1: brick scene + MoveIt (move_group, MoveIt RViz, dsr_moveit_controller)
+./run.sh brick moveit:=true   # sim, terminal 1: brick scene + MoveIt in one go
+# or, with any driver already running (./run.sh brick, ./run.sh real <IP>, or the control panel's Connect):
 ./run.sh shell                # terminal 2, then:
+ros2 launch m1013_brick moveit.launch.py              # dsr_moveit_controller + move_group + MoveIt RViz
+```
+
+Then, in another terminal (`./run.sh shell`):
+
+```bash
 ros2 run m1013_brick move_to_a_moveit.py              # cup to point A, tool pointing +X
 ros2 run m1013_brick move_to_a_moveit.py 550 0 600    # your own cup x y z (mm)
+ros2 run m1013_brick move_to_b_moveit.py [x y z]      # above the brick, then slowly down until contact
 ```
 
 * `move_to_a_moveit.py` attaches a 300 x 300 x 100 mm box to `link_6` (stand-in for the real tool) and lets MoveIt plan around the robot's own links. Tables are not in MoveIt's scene.
-* `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick` and other `DSR_ROBOT2` scripts still work.
+* `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick`, the control panel and other `DSR_ROBOT2` scripts still work. Ctrl+C on `moveit.launch.py` stops MoveIt only.
+* `move_to_b_moveit.py` goes straight down at 50 mm/s (max 100 mm) and stops on contact. Real robot: the measured tool force rises by 20 N. Simulation: the emulator measures no forces, so contact is when the tool box reaches the sim brick's top (380 mm).
+* Joint limits: `config/moveit_joint_limits.yaml` widens joints 1, 4, 6 to +-360 deg and joint 3 to +-160 deg (the robot's own range); joints 2 and 5 keep Doosan's MoveIt limits. MoveIt refuses to plan (`START_STATE_INVALID`) when the robot starts outside these limits; the scripts check this first and print which joint is out and by how much (jog it back with the control panel or pendant). Restart `moveit.launch.py` after changing the file.
+* If the panel's Disconnect stops the driver, stop `moveit.launch.py` too and start it again after reconnecting.
 
 ## Real robot
 
