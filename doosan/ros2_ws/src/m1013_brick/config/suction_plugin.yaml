@@ -1,0 +1,13 @@
+# Parameters for the MuJoCo suction plugin (loaded by mujoco_ros2_control)
+/**:
+  ros__parameters:
+    mujoco_plugins:
+      suction:
+        type: "m1013_brick/SuctionPlugin"
+        tool_body: suction_tool
+        object_body: brick
+        cup_site: suction_site
+        weld: suction_weld
+        command_topic: /dsr01/suction/command
+        state_topic: /dsr01/suction/attached
+        grab_distance: 0.015

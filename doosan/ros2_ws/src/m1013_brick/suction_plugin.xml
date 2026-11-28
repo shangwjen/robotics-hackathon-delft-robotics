@@ -1,0 +1,7 @@
+<library path="m1013_suction_plugin">
+  <class name="m1013_brick/SuctionPlugin"
+         type="m1013_brick::SuctionPlugin"
+         base_class_type="mujoco_ros2_control_plugins::MuJoCoROS2ControlPluginBase">
+    <description>Simulates a vacuum suction cup: while the command is ON and the cup touches the object's top face, the object is welded to the tool.</description>
+  </class>
+</library>

@@ -1,0 +1,30 @@
+# Brick pick-and-drop settings. Same file is used in the simulator and on the real robot.
+# Positions are in mm, relative to the robot base. Heights are table surfaces.
+/**:
+  ros__parameters:
+    # Suction output: "ctrl_box" (control box digital output 1-16) or "flange" (tool output 1-6)
+    io_type: ctrl_box
+    io_index: 1
+    vacuum_on_value: 1        # value that turns the vacuum ON (use 0 if your valve is inverted)
+
+    tool_length_mm: 150.0     # flange to cup face (keep in sync with mujoco/suction_tool.xml)
+    brick_height_mm: 80.0
+
+    pick_xy_mm: [550.0, -350.0]
+    pick_surface_z_mm: 300.0  # brick sits on this surface
+    drop_xy_mm: [550.0, 350.0]
+    drop_surface_z_mm: 300.0
+    release_gap_mm: 20.0      # brick bottom is this far above the drop surface when released
+    approach_mm: 100.0        # straight-down approach / retreat distance
+    travel_z_mm: 600.0        # cup height while moving between pick and drop
+
+    home_joints_deg: [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]
+    tool_yaw_deg: 0.0         # rotation of the tool about the vertical axis
+
+    speed_scale: 1.0          # 1.0 = speeds below. On the real robot start with 0.2
+    joint_vel_deg_s: 60.0
+    joint_acc_deg_s2: 60.0
+    linear_vel_mm_s: 250.0
+    linear_acc_mm_s2: 250.0
+    vacuum_settle_s: 0.6      # wait after switching the vacuum on/off
+    cycles: 1                 # how many times to repeat (sim resets nothing, so 1)

@@ -1,0 +1,30 @@
+name: m1013
+
+services:
+  # ROS 2 + Doosan driver + MuJoCo. Runs natively on Apple Silicon.
+  ros:
+    build:
+      context: ./docker
+      args:
+        DRCF_VER: "${DRCF_VER:-2}"
+    image: m1013-ros:jazzy
+    container_name: m1013-ros
+    ports:
+      - "127.0.0.1:6080:6080"   # browser desktop: http://localhost:6080/vnc.html
+      - "127.0.0.1:8080:8080"   # control panel (./run.sh gui): http://localhost:8080
+    volumes:
+      - ./ros2_ws:/ros2_ws      # your own ROS 2 packages live here (on your Mac)
+    shm_size: 2gb
+    init: true
+
+  # Doosan's virtual robot controller (only used in simulation).
+  # Doosan only ships it for Intel, so Docker Desktop runs it through Rosetta.
+  emulator:
+    image: doosanrobot/dsr_emulator:3.0.1
+    platform: linux/amd64
+    container_name: m1013-emulator
+    environment:
+      - ROBOT_MODEL=M1013
+    tty: true
+    stdin_open: true
+    profiles: ["sim"]
