@@ -45,6 +45,8 @@ A suction tool on the flange picks a 20 x 10 x 8 cm brick from one table and dro
 
 ## Real robot
 
+> **Use a Linux laptop for the real robot.** From a Mac, the controller rejects the login ("Client T/P authentication failed") because of Docker Desktop's network. Step by step: [docs/LINUX.md](docs/LINUX.md). How the panel connects to the controller, and where it can break: [docs/CONNECTING.md](docs/CONNECTING.md).
+
 1. Connect your Mac to the robot controller with an Ethernet cable. Give the Mac's Ethernet port a fixed IP on the controller's network, for example `192.168.137.50`, subnet `255.255.255.0` (System Settings > Network > Ethernet > Details > TCP/IP > Manually).
 2. Check `ping 192.168.137.100` works (use your controller's IP if different).
 3. On the teach pendant, put the robot in a state that accepts external commands, and keep the emergency stop within reach.
@@ -65,7 +67,7 @@ A browser panel for watching and driving the robot by hand, for the simulator an
 ```
 
 1. Pick **Simulator** or **Real robot** (and the IP), press **Test connection**, then **Connect**. Connect starts the Doosan driver; if one is already running (`./run.sh brick`, `./run.sh real`), the panel attaches to it instead.
-2. **Servo on / reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 1.
+2. **Servo on / reset** after power-up or a protective stop. **Jog** moves while you hold a button. **Move to a position**: press **Use current**, change a value, press **Move** (or tick *Relative*). **Vacuum ON / OFF** switches control box output 12.
 3. **STOP** (or the Esc key) sends a quick stop. It does not replace the emergency stop.
 
 The **Command status** box shows every command with a countdown and ends in OK, FAILED or TIMEOUT. The **Live log** shows the controller's answers, the driver's output, ROS messages, alarms and state changes. Each session's log is saved in `ros2_ws/gui_logs/`.

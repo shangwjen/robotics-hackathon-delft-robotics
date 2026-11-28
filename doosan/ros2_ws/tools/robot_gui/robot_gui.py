@@ -876,7 +876,7 @@ def main():
     ap.add_argument('--driver-timeout', type=float, default=60.0, help='seconds to wait for the driver to connect')
     ap.add_argument('--move-margin', type=float, default=5.0, help='extra seconds before a move counts as timed out')
     ap.add_argument('--stale-after', type=float, default=3.0, help='warn when no position data for this many seconds')
-    ap.add_argument('--suction-output', type=int, default=1, help='control box digital output for the vacuum')
+    ap.add_argument('--suction-output', type=int, default=12, help='control box digital output for the vacuum')
     ap.add_argument('--home', default='0,0,90,0,90,0', help='home joint angles in degrees')
     ap.add_argument('--real-joint-vel', type=float, default=20.0, help='max joint speed on the real robot, deg/s')
     ap.add_argument('--real-linear-vel', type=float, default=50.0, help='max linear speed on the real robot, mm/s')

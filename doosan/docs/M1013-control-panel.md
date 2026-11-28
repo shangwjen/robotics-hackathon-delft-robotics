@@ -95,7 +95,7 @@ cd "/Users/rkuttantharapp/Online Drives/Collaborative Coding/CTRL Hackathon/Indi
 - [ ] Teach pendant in hand, **emergency stop within reach**
 - [ ] Robot powered on and booted (pendant shows the main screen)
 - [ ] Pendant set to accept external commands (remote / auto mode, as your cell requires)
-- [ ] Suction valve wired to **control box digital output 1** (otherwise change `io_index`, or start the panel with `--suction-output N`)
+- [ ] Suction valve wired to **control box digital output 12** (otherwise change `io_index`, or start the panel with `--suction-output N`)
 
 ### Steps
 
@@ -183,7 +183,7 @@ Add these after the IP, for example `./run.sh gui 192.168.137.100 --real-joint-v
 | `--probe-timeout` | 3 | Seconds for the connection test |
 | `--driver-timeout` | 60 | Seconds for the driver to connect |
 | `--move-margin` | 5 | Extra seconds before a move counts as timed out |
-| `--suction-output` | 1 | Control box digital output for the vacuum |
+| `--suction-output` | 12 | Control box digital output for the vacuum |
 | `--home` | 0,0,90,0,90,0 | Joint values for the *Home values* button |
 
 ## Files
