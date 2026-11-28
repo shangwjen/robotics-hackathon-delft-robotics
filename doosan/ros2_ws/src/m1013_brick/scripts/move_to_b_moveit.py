@@ -21,6 +21,7 @@ from rclpy.utilities import remove_ros_args
 from dsr_msgs2.srv import CheckMotion, GetCurrentPosx, GetToolForce, MoveLine, MoveStop
 
 from move_to_a_moveit import NS, TOOL_BOX_MM, VELOCITY_SCALING, current_flange_posx, move_cup_to
+from vacuum import toggle_vacuum
 
 # Start of the descent (cup x, y, z in mm). With the tool sideways (+x/-x) the tool box hangs
 # 150 mm below the flange, so its bottom is at z - 150.
@@ -36,6 +37,7 @@ DESCENT_SPEED_MM_S = VELOCITY_SCALING / 12 * M1013_MAX_TCP_SPEED_MM_S   # = 50 m
 DESCENT_ACC_MM_S2 = 100.0
 MAX_DESCENT_MM = 0.0       # never go further down than this, contact or not
 FORCE_LIMIT_N = 20.0         # real robot: this much extra force on the tool = contact
+VACUUM_DELAY_S = 2.0         # after contact, wait this long, then toggle the vacuum
 
 # Simulation brick (mujoco/brick_scene.xml): centre (550, -350), 200 x 100 mm, top at z = 380 mm.
 SIM_BRICK_X_MM = (450.0, 650.0)
@@ -194,6 +196,14 @@ def main():
     if contact:
         log.info(f'CONTACT: {contact}')
         log.info(f'Stopped after {went_down:.1f} mm. Flange pose (x y z rx ry rz): {[round(v, 1) for v in end]}')
+        log.info(f'Toggling the vacuum in {VACUUM_DELAY_S:g} s...')
+        time.sleep(VACUUM_DELAY_S)
+        vac = toggle_vacuum(node)
+        if vac is None:
+            log.error('Could not switch the vacuum (io/set_ctrl_box_digital_output failed)')
+            rclpy.shutdown()
+            return 1
+        log.info(f'Vacuum {"ON" if vac else "OFF"}')
     else:
         log.warning(f'No contact within {MAX_DESCENT_MM:.0f} mm; went down {went_down:.1f} mm and stopped.')
 
