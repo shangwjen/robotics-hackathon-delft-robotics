@@ -195,3 +195,18 @@ Implement a detector callable in [detectors.py](brick_vision/detectors.py) and r
 For fixed-camera capture, start with recorded frames and add a camera input to the same stages once detection quality is established. For a moving ROS camera, use `Image`, `CameraInfo` and the camera-to-layout TF at image capture time to project corners onto the top plane. The existing [paving camera node](../husky-gofa/pick_and_place/paving_camera.py) shows that integration point. A live progress consumer should also track observation age and explicit visibility. Multi-height stacks need depth or separate plane estimates.
 
 Run the synthetic replay regression with `docker compose run --rm --entrypoint python vision -m unittest discover -s tests`.
+
+### Brick pile inspector (Ubuntu)
+
+This separate local page captures one synchronized 3D amplitude/XYZ/confidence frame from the O3R head. It sends the amplitude image to OpenAI for proposed brick and obstacle outlines; raw depth stays on the computer. It saves `frame.npz`, the original amplitude image, the outlined image, the suggested-candidate image, and a JSON report in `data/pile/`. Image-space spacing and median interior XYZ are **not** verified physical clearance, a calibrated brick pose, or robot commands. Occlusions remain unknown.
+
+On Ubuntu with Python 3.10–3.13 and a compatible `ifm3dpy` wheel, from `brick-vision`:
+
+```bash
+sudo apt install python3-venv python3-pip
+export IFM3D_IP=169.254.139.12  # adjust for the actual VPU
+export OPENAI_API_KEY='your-key'
+./start-pile-ubuntu.sh
+```
+
+Open http://127.0.0.1:8090 (or localhost:8090 from Windows for WSL). The first launch installs `requirements-pile.txt`; internet and an OpenAI API account with billing are required. The 3D head must be in RUN state. Avoid running another capture application against the same head simultaneously. The API key stays in the server environment and the amplitude image is sent to OpenAI only when you click the analysis button. Verify the frame, detections, and camera coordinate frame; the estimated median is not necessarily the brick centre. When model output or depth is insufficient, no coordinate or candidate is reported. Real camera and live OpenAI integration have not yet been verified.
