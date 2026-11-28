@@ -15,6 +15,7 @@ const state = {
   streams: [],
   paused: false,
   frameRequestActive: false,
+  lastSequence: null,
   lastStatusAt: 0,
 };
 
@@ -45,6 +46,12 @@ function formatAge(ageMs) {
 
 function streamFor(portName) {
   return state.streams.find((stream) => stream.port === portName);
+}
+
+function publishStreams() {
+  document.dispatchEvent(new CustomEvent("brickvision:streams", {
+    detail: { streams: state.streams, selectedPort: state.selectedPort },
+  }));
 }
 
 function renderTabs() {
@@ -78,7 +85,6 @@ function configurePanels(kind) {
   ui.amplitudeCard.hidden = !is3d;
   ui.distanceCard.hidden = !is3d;
   ui.resetViewButton.disabled = !is3d;
-  if (!is3d) renderer.clear();
 }
 
 function selectPort(portName) {
@@ -86,16 +92,19 @@ function selectPort(portName) {
   if (!stream) return;
   state.selectedPort = stream.port;
   state.selectedKind = stream.kind;
+  state.lastSequence = null;
   ui.activePort.textContent = stream.port;
   ui.activeKind.textContent = `${stream.kind} · TCP ${stream.pcic_port}`;
   ui.pointCount.textContent = stream.kind === "3D" ? "—" : "n/a";
   ui.cameraFeed.removeAttribute("src");
   ui.amplitudeFeed.removeAttribute("src");
   ui.distanceFeed.removeAttribute("src");
+  renderer.clear();
   showNotice(stream.error || "");
   configurePanels(stream.kind);
   renderTabs();
   updateStreamReadout();
+  publishStreams();
   if (!state.paused) requestFrame();
 }
 
@@ -131,9 +140,11 @@ async function requestStatus() {
         || state.streams.find((stream) => !stream.error)
         || state.streams[0];
       if (preferred) selectPort(preferred.port);
+      else publishStreams();
     } else {
       renderTabs();
       updateStreamReadout();
+      publishStreams();
     }
     if (status.connected && !state.streams.length) {
       showNotice("The OVP reports no 2D or 3D camera streams.");
@@ -149,12 +160,16 @@ async function requestFrame() {
   state.frameRequestActive = true;
   const requestedPort = state.selectedPort;
   try {
-    const response = await fetch(`/api/frame?port=${encodeURIComponent(requestedPort)}`, {
+    const query = new URLSearchParams({ port: requestedPort });
+    if (state.lastSequence !== null) query.set("after", state.lastSequence);
+    const response = await fetch(`/api/frame?${query}`, {
       cache: "no-store",
+      signal: AbortSignal.timeout(6000),
     });
+    if (response.status === 204) return;
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || `frame request failed (${response.status})`);
-    if (requestedPort !== state.selectedPort) return;
+    if (requestedPort !== state.selectedPort || state.paused) return;
 
     showNotice("");
     ui.fps.textContent = payload.fps ? payload.fps.toFixed(1) : "—";
@@ -172,6 +187,7 @@ async function requestFrame() {
       ui.cameraFeed.src = payload.image;
       ui.pointCount.textContent = "n/a";
     }
+    state.lastSequence = payload.sequence;
   } catch (error) {
     if (requestedPort === state.selectedPort) showNotice(`${requestedPort}: ${error.message}`);
   } finally {
@@ -186,6 +202,7 @@ class PointCloudRenderer {
     this.emptyState = emptyState;
     this.points = null;
     this.intensity = null;
+    this.corners = [];
     this.yaw = 0.38;
     this.pitch = -0.25;
     this.zoom = 1;
@@ -233,12 +250,14 @@ class PointCloudRenderer {
   clear() {
     this.points = null;
     this.intensity = null;
+    this.corners = [];
     this.render();
   }
 
-  setData(points, intensity) {
+  setData(points, intensity, corners = []) {
     this.points = points;
     this.intensity = intensity;
+    this.corners = corners;
     this.emptyState.classList.toggle("hidden", points.length >= 3);
     this.render();
   }
@@ -330,6 +349,28 @@ class PointCloudRenderer {
       context.fill(path);
     });
     context.globalAlpha = 1;
+
+    if (this.corners.length === 4) {
+      context.beginPath();
+      for (const [index, corner] of this.corners.entries()) {
+        const x = corner[0] - centerX;
+        const y = corner[1] - centerY;
+        const z = corner[2] - centerZ;
+        const rotatedX = cosYaw * x + sinYaw * z;
+        const rotatedY = cosPitch * y - sinPitch * (-sinYaw * x + cosYaw * z);
+        const screenX = width / 2 + rotatedX * scale;
+        const screenY = height / 2 - rotatedY * scale;
+        if (index === 0) context.moveTo(screenX, screenY);
+        else context.lineTo(screenX, screenY);
+      }
+      context.closePath();
+      context.fillStyle = "rgba(137, 247, 198, .16)";
+      context.fill();
+      context.strokeStyle = "#89f7c6";
+      context.lineWidth = 3 * ratio;
+      context.lineJoin = "round";
+      context.stroke();
+    }
   }
 }
 

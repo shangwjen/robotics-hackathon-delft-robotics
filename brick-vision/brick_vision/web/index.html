@@ -50,12 +50,15 @@
       </div>
     </section>
 
+    <div class="dashboard-grid">
+    <section class="viewer" aria-label="Live camera">
     <section class="stream-nav">
       <div>
-        <p class="eyebrow">CAMERA HEADS</p>
+        <p class="eyebrow">LIVE CAMERA HEADS</p>
         <div id="portTabs" class="port-tabs" role="tablist" aria-label="Camera streams"></div>
       </div>
       <div class="toolbar">
+        <a class="button secondary bench-jump" href="#benchTitle">Bench tests ↓</a>
         <button id="pauseButton" class="button secondary" type="button">Pause</button>
         <button id="resetViewButton" class="button" type="button">Reset 3D view</button>
       </div>
@@ -119,11 +122,106 @@
       </aside>
     </section>
 
-    <footer>
+    <footer class="viewer-footer">
       <span id="lastFrame">No frame received</span>
-      <span>Browser receives downsampled previews; metric XYZ stays available in the API.</span>
+      <span>Downsampled live previews</span>
     </footer>
+    </section>
+
+    <section class="card bench" aria-labelledby="benchTitle">
+      <header class="bench-header">
+        <div>
+          <p class="eyebrow">BRICK DETECTION</p>
+          <h2 id="benchTitle">Camera bench</h2>
+        </div>
+        <a id="benchReviewLink" href="#captureReview" hidden>Review capture ↓</a>
+      </header>
+
+      <form id="benchForm" class="bench-form">
+        <label>Test
+          <select id="benchTest"></select>
+        </label>
+        <p id="benchSetup" class="bench-hint"></p>
+        <div id="benchPortFields" class="bench-fields">
+          <label>Camera port
+            <select id="benchPort"></select>
+          </label>
+          <label id="benchSecondField" hidden>Second 3D port
+            <select id="benchSecondPort"></select>
+          </label>
+          <label id="benchFramesField" hidden>Frames per head
+            <input id="benchFrames" type="number" min="1" max="100" step="1" value="10">
+          </label>
+        </div>
+        <label id="benchCaptureField" hidden>Saved capture
+          <select id="benchCapture"></select>
+        </label>
+        <fieldset id="benchBrickFields">
+          <legend>Measured brick size in mm</legend>
+          <div class="bench-fields sizes">
+            <label>Length<input id="benchLength" type="number" min="1" max="1000" step="any" value="200" required></label>
+            <label>Width<input id="benchWidth" type="number" min="1" max="1000" step="any" value="100" required></label>
+            <label>Height<input id="benchHeight" type="number" min="1" max="1000" step="any" value="80" required></label>
+          </div>
+        </fieldset>
+        <label>Run note <span class="optional">optional</span>
+          <input id="benchNote" type="text" maxlength="120" placeholder="e.g. 600 mm above table">
+        </label>
+        <label id="benchSaveField" class="bench-save">
+          <input id="benchSave" type="checkbox" checked> Keep raw frames for replay
+        </label>
+        <div class="bench-action">
+          <button id="benchRun" class="button" type="submit" disabled>Run test</button>
+          <span id="benchAvailability" class="bench-hint" role="status">Connecting to bench service…</span>
+        </div>
+        <p id="benchError" class="bench-error" role="alert" hidden></p>
+      </form>
+
+      <div class="bench-log-area">
+        <div class="bench-log-heading">
+          <label for="benchHistory">Run log</label>
+          <span id="benchOutcome" class="bench-state" role="status" hidden></span>
+        </div>
+        <select id="benchHistory" aria-label="Run history" disabled><option>No runs yet</option></select>
+        <div id="benchLog" class="bench-log" tabindex="0" aria-label="Selected run log">Test output will appear here.</div>
+      </div>
+    </section>
+    </div>
+
+    <section id="captureReview" class="card capture-review" aria-labelledby="captureTitle" hidden>
+      <header class="bench-header">
+        <div>
+          <p class="eyebrow">CAPTURED FRAME</p>
+          <h2 id="captureTitle">Detection review</h2>
+        </div>
+        <label class="capture-port">Result source <select id="benchResultPort"></select></label>
+      </header>
+      <div class="capture-body">
+        <p id="benchCaptureStatus" class="bench-hint" role="status"></p>
+        <dl id="benchMeasurements" class="capture-metrics" hidden></dl>
+        <div id="benchPreviews" class="capture-previews" hidden>
+          <figure>
+            <figcaption>3D point cloud <span id="benchOverlayLegend" hidden>Detected top face</span></figcaption>
+            <div class="capture-cloud-stage">
+              <canvas id="benchCloud" aria-label="Interactive point cloud for the captured frame"></canvas>
+              <div id="benchCloudEmpty" class="empty-state"><span>No valid points</span></div>
+              <div class="interaction-hint">Drag to rotate · Wheel to zoom</div>
+            </div>
+          </figure>
+          <figure id="benchAmplitudeCard" hidden>
+            <figcaption>Camera amplitude</figcaption>
+            <img id="benchAmplitude" alt="Camera amplitude at the captured frame">
+          </figure>
+          <figure id="benchDepthCard" hidden>
+            <figcaption>Depth</figcaption>
+            <img id="benchDepth" alt="Colorized depth at the captured frame">
+          </figure>
+        </div>
+        <p id="benchSaved" class="bench-hint saved-captures" hidden></p>
+      </div>
+    </section>
   </main>
   <script src="/app.js" defer></script>
+  <script src="/bench.js" defer></script>
 </body>
 </html>

@@ -7,6 +7,11 @@
 !brick-vision/brick_vision/web/**
 !brick-vision/tests/
 !brick-vision/tests/*.py
+!brick-vision/Cameratests/
+!brick-vision/Cameratests/camera_check.py
+!VIsion Plugin/
+!VIsion Plugin/cam2robot.py
+!VIsion Plugin/o3r.py
 !husky-gofa/
 !husky-gofa/pick_and_place/
 !husky-gofa/pick_and_place/layout.py

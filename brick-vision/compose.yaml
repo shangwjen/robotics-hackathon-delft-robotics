@@ -42,6 +42,9 @@ services:
       IFM3D_IP: ${IFM3D_IP:-169.254.139.12}
     ports:
       - "127.0.0.1:${BRICK_VISION_WEB_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+      - ./Cameratests:/bench-imports:ro
     entrypoint: ["python", "-m", "brick_vision.web_ui"]
-    command: ["--host", "0.0.0.0", "--port", "8080"]
+    command: ["--host", "0.0.0.0", "--port", "8080", "--data-dir", "/data", "--bench-imports", "/bench-imports"]
     stop_grace_period: 5s

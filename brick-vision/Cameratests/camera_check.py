@@ -118,7 +118,7 @@ def grab_frames(ip, port_name, n, timeout_ms):
     return frames
 
 
-def check_frame_quality(frames, min_valid=0.5):
+def check_frame_quality(frames, min_valid=0.5, *, emit=report):
     ok = True
     for i, (xyz, conf) in enumerate(frames):
         P = o3r.clean_cloud(xyz, conf)
@@ -128,59 +128,70 @@ def check_frame_quality(frames, min_valid=0.5):
         st = 'PASS' if share >= min_valid else ('WARN' if share >= 0.2 else 'FAIL')
         ok &= st != 'FAIL'
         if i == 0 or st != 'PASS':
-            report(st, 'frames', f'frame {i + 1}: {share * 100:.0f} % valid pixels ({len(P)}/{total}), '
+            emit(st, 'frames', f'frame {i + 1}: {share * 100:.0f} % valid pixels ({len(P)}/{total}), '
                                  f'distance {d.min():.0f}..{d.max():.0f} mm' +
                    ('' if st == 'PASS' else '; too few valid pixels: too far / too close / dark or shiny surface?'))
     return ok
 
 
-def check_table_and_brick(frames, cfg, calib=None):
+def check_table_and_brick(frames, cfg, calib=None, *, emit=report, on_detection=None, expect_empty=False):
     dets = []
+    absent_count = 0
     for i, (xyz, conf) in enumerate(frames):
         P = o3r.clean_cloud(xyz, conf)
         if i == 0:
             try:
                 c0, nrm, inl = o3r.ransac_plane(P)
                 rms = o3r.fit_plane(P[inl])[2]
-                report('PASS' if rms < 6 else 'WARN', 'table',
+                emit('PASS' if rms < 6 else 'WARN', 'table',
                        f'{inl.mean() * 100:.0f} % of points on the main plane, {np.linalg.norm(c0):.0f} mm away, '
                        f'noise {rms:.1f} mm rms')
             except o3r.NotFound as e:
-                report('FAIL', 'table', str(e))
+                emit('FAIL', 'table', str(e))
                 return []
         try:
             det = o3r.find_brick_cam(xyz, cfg, confidence=conf)
         except o3r.NotFound as e:
-            report('FAIL', 'brick', f'frame {i + 1}: {e}')
+            absent = str(e).startswith(('no brick:', 'points above the table, but no blob big enough'))
+            if expect_empty and absent:
+                absent_count += 1
+            else:
+                emit('FAIL', 'brick', f'frame {i + 1}: {e}')
             continue
         dets.append(det)
-        if i == 0:
+        if on_detection:
+            on_detection(i, det)
+        if expect_empty:
+            emit('FAIL', 'brick', f'frame {i + 1}: found a brick on the empty table')
+        elif i == 0:
             L, W, H = cfg.brick_length_mm, cfg.brick_width_mm, cfg.brick_height_mm
             size_ok = abs(det.size_mm[0] - L) < 30 and abs(det.size_mm[1] - W) < 30
             h_ok = abs(det.height_mm - H) < 20
             tx, ty = det.T_table[0, 3], det.T_table[1, 3]
             yaw = math.degrees(math.atan2(det.T_table[1, 0], det.T_table[0, 0])) % 180
-            report('PASS' if size_ok and h_ok and det.tilt_deg < 5 else 'WARN', 'brick',
+            emit('PASS' if size_ok and h_ok and det.tilt_deg < 5 else 'WARN', 'brick',
                    f'on the table at x={tx:.0f} y={ty:.0f} mm, long side at {yaw:.0f} deg; '
                    f'{det.size_mm[0]:.0f} x {det.size_mm[1]:.0f} mm (expect {L:g} x {W:g}), {det.height_mm:.0f} mm '
                    f'above the table (expect {H:g}), tilt {det.tilt_deg:.1f} deg, {det.n_points} points, '
                    f'{det.n_candidates} blob(s)')
             if det.n_candidates > 1:
-                report('WARN', 'brick', f'{det.n_candidates} brick-height blobs in view; the largest is used')
+                emit('WARN', 'brick', f'{det.n_candidates} brick-height blobs in view; the largest is used')
             if calib is not None and calib.mount == 'fixed':
                 try:
                     b = o3r.find_brick(xyz, cfg, calib, confidence=conf)
-                    report('PASS', 'calib', f'brick in robot coordinates {[round(v, 1) for v in b.point]} mm; '
+                    emit('PASS', 'calib', f'brick in robot coordinates {[round(v, 1) for v in b.point]} mm; '
                                             f'table {b.table_tilt_deg:.1f} deg / {b.table_dz_mm:+.1f} mm off')
                 except o3r.NotFound as e:
-                    report('FAIL', 'calib', str(e))
-    if len(dets) >= 2:
+                    emit('FAIL', 'calib', str(e))
+    if expect_empty and absent_count == len(frames):
+        emit('PASS', 'brick', f'no brick detections in {absent_count} frames')
+    if len(dets) >= 2 and not expect_empty:
         pts = np.array([d.point for d in dets])
         spread = float(np.max(np.linalg.norm(pts - pts.mean(0), axis=1)))
         yaws = np.array([math.degrees(math.atan2(d.T[1, 0], d.T[0, 0])) for d in dets])
         yspread = float(np.max(np.abs(((yaws - yaws[0] + 90) % 180) - 90)))
         st = 'PASS' if spread < 3 and yspread < 2 else ('WARN' if spread < 8 and yspread < 5 else 'FAIL')
-        report(st, 'repeat', f'over {len(dets)} frames the brick moved up to {spread:.1f} mm and {yspread:.1f} deg '
+        emit(st, 'repeat', f'over {len(dets)} frames the brick moved up to {spread:.1f} mm and {yspread:.1f} deg '
                              '(camera noise; should be a few mm)')
     return dets
 

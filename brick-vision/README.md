@@ -77,6 +77,16 @@ docker compose up --build camera-web
 
 Then open [http://localhost:8080](http://localhost:8080). The dashboard automatically lists every 2D and 3D physical port reported by the OVP. A 3D port shows its live grayscale camera/amplitude image, colorized radial-distance image, and a downsampled interactive XYZ point cloud. If a separate 2D head is connected, its port shows the JPEG camera feed. Drag the point cloud to rotate it, use the mouse wheel to zoom, and use the port buttons to switch heads.
 
+### Run camera bench tests from the dashboard
+
+Open the **Camera bench** panel at [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Start with **Software self-test** to verify the detector with simulated data. For a physical check, select a 3D port, place one flat brick in view, enter its measured dimensions in millimeters, and run **T3 — One brick**. The log reports frame quality, table fit, detection measurements and repeatability. Select the run in the history to inspect its captured preview and outline in the point cloud.
+
+Physical tests consume fresh frames from the same streams the dashboard uses. Run one test at a time. T8 collects from two selected 3D ports concurrently. For T4–T7, change the setup between runs as described in the [bench test guide](Cameratests/CAMERA-BENCH-TESTS.md) and compare the logged measurements in the run history.
+
+Bench results and previews are saved under `data/bench/` and survive container restarts. **Keep raw frames for replay** also saves the full capture. Use T10 to replay a saved capture or an existing `.npz` placed in `data/captures/` or `Cameratests/`. A legacy capture with XYZ and confidence still supports detection, depth and the point cloud. Amplitude is available when it was recorded in the capture.
+
+### Dashboard configuration
+
 The service binds only to Windows localhost by default. To use a different local browser port, set `BRICK_VISION_WEB_PORT`, for example:
 
 ```powershell
