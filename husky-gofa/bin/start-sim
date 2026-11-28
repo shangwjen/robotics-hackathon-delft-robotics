@@ -47,8 +47,7 @@ ros2 run ros_gz_bridge parameter_bridge \
   '/world/warehouse/remove@ros_gz_interfaces/srv/DeleteEntity' \
   '/a200_0000/wrist_camera/image_raw@sensor_msgs/msg/Image[ignition.msgs.Image' \
   '/a200_0000/wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo' \
-  > /tmp/
-  ne-bridge.log 2>&1 &
+  > /tmp/scene-bridge.log 2>&1 &
 BRIDGE=$!
 python3 /opt/kit/pick_and_place/scene_manager.py > /tmp/scene.log 2>&1 &
 SCENE=$!
