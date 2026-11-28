@@ -29,7 +29,7 @@ Availability of the SDK depends on your Python and operating system; if installa
 
 ## Windows setup
 
-Copy the **entire repository**, including `brick-vision/Cameratests` and the sibling `VIsion Plugin` folder at the repository root, to the Windows machine. These folders are local untracked additions until committed or otherwise copied; cloning the current remote alone will not include them. Do not copy a `.venv` from another computer.
+Copy the **entire repository**, including `brick-vision/Cameratests` and the sibling `VIsion Plugin` folder at the repository root, to the Windows machine. Do not copy a `.venv` from another computer.
 
 1. Install **64-bit Python 3.12** from python.org, including the Python launcher (`py`). Internet access is required for the next step.
 2. In `brick-vision\Cameratests`, double-click `setup-windows.bat`. It creates a local `.venv`, installs NumPy and `ifm3dpy`, and checks both imports. If a different `.venv` is already present, rename or remove it before setup.
