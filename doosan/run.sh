@@ -19,7 +19,9 @@ export PATH="$PATH:$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources
 ROS_ENV='source /opt/ros/jazzy/setup.bash; source /opt/dsr_ws/install/setup.bash; [ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash'
 # On a Linux laptop, real-robot commands share the laptop's network (see docker-compose.linux.yml).
 GUI_BIND=0.0.0.0
-if [ "$(uname)" = Linux ] && { [ "$1" = real ] || [ "$1" = gui ]; }; then
+# `./run.sh gui` with no IP is for the simulator, so it keeps the normal network (it must reach
+# the "emulator" container and must not restart a running ./run.sh brick).
+if [ "$(uname)" = Linux ] && { [ "$1" = real ] || { [ "$1" = gui ] && [ -n "$2" ]; }; }; then
   export COMPOSE_FILE=docker-compose.yml:docker-compose.linux.yml
   GUI_BIND=127.0.0.1   # host network: keep the panel private to this laptop
 fi
