@@ -61,6 +61,49 @@ def frame_png(frame, view='amplitude'):
     return buf.tobytes()
 
 
+def _pixel_model(frame, unit):
+    """Fit pixel = cubic polynomial of (-Y/X, -Z/X) from the frame's own valid XYZ pixels.
+    Works for the O3R lens (no intrinsics needed) and the simulator alike."""
+    xyz = np.asarray(frame.xyz, float)
+    h, w = xyz.shape[:2]
+    vv, uu = np.mgrid[0:h, 0:w]
+    ok = np.isfinite(xyz).all(-1) & (xyz[..., 0] > 1e-3)
+    if frame.confidence is not None:
+        ok &= (np.asarray(frame.confidence).astype(np.int64) & 1) == 0
+    if ok.sum() < 50:
+        return None
+    X = xyz[..., 0][ok]
+    a, b = -xyz[..., 1][ok] / X, -xyz[..., 2][ok] / X
+    sel = np.linspace(0, len(a) - 1, min(len(a), 4000)).astype(int)
+    A = _poly_terms(a[sel], b[sel])
+    cu, *_ = np.linalg.lstsq(A, uu[ok][sel].astype(float), rcond=None)
+    cv, *_ = np.linalg.lstsq(A, vv[ok][sel].astype(float), rcond=None)
+    return cu, cv, (float(a.min()), float(a.max()), float(b.min()), float(b.max()))
+
+
+def _poly_terms(a, b):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return np.stack([np.ones_like(a), a, b, a * a, a * b, b * b, a ** 3, a * a * b, a * b * b, b ** 3], -1)
+
+
+def project_overlay(frame, pts_cam_mm, unit):
+    """Camera-frame points (mm) -> image pixels, for the stage picture. Points far outside the
+    field of view are clamped to the fit range (drawn at the edge) and marked."""
+    model = _pixel_model(frame, unit)
+    if model is None:
+        return None
+    cu, cv, (a0, a1, b0, b1) = model
+    out = {}
+    for k, pts in pts_cam_mm.items():
+        P = np.asarray(pts, float)
+        X = np.maximum(P[:, 0], 1e-3)
+        a, b = -P[:, 1] / X, -P[:, 2] / X
+        inside = bool(((a >= a0) & (a <= a1) & (b >= b0) & (b <= b1) & (P[:, 0] > 0)).all())
+        A = _poly_terms(np.clip(a, a0, a1), np.clip(b, b0, b1))
+        out[k] = {'px': [[round(float(u), 2), round(float(v), 2)] for u, v in zip(A @ cu, A @ cv)], 'in_view': inside}
+    return out
+
+
 class App:
     """All state of the running app (one operator, one browser)."""
 
@@ -221,13 +264,14 @@ class App:
                 'pose_delay_s': None if cap.pose_entered_at is None else max(0.0, cap.pose_entered_at - cap.captured_at)}
         calib, tcp = self.calib, self.tcp
         if f.source == 'simulated':
-            # simulated frames only: without config files, use the simulator's own mounting / tool
-            if calib is None:
+            # simulated frames: always the simulator's own camera mounting and straight 150 mm tool
+            # (the simulated scene is rendered with them; the real bracket files would not match it)
+            if True:
                 calib = {'T_flange_cam': tf.posx_to_T(f.meta['sim_T_flange_cam_posx']),
                          'info': {'file': '(simulator)', 'mount': 'eye_in_hand', 'method': 'simulator mounting',
                                   'residual_mm': 0.0, 'example': True, 'posx': f.meta['sim_T_flange_cam_posx'],
                                   'note': 'simulated frames only'}}
-            if tcp is None:
+            if True:
                 tcp = {'T_flange_tcp': tf.to_T(None, [0, 0, 150.0]),
                        'info': {'file': '(simulator)', 'example': True, 'posx': [0, 0, 150.0, 0, 0, 0],
                                 'note': 'simulated frames only'}}
@@ -236,6 +280,8 @@ class App:
             refused = None
         except align.Refused as e:
             corr, refused = None, e.reasons
+        if corr is not None:
+            corr['overlay_px'] = project_overlay(f, corr.pop('overlay_cam_mm'), self.s['camera']['xyz_unit'])
         cap.result = self.full_result(cap, corr, refused)
         os.makedirs(config.app_path(self.s['results_dir']), exist_ok=True)
         with open(os.path.join(config.app_path(self.s['results_dir']), f'{time.strftime("%Y%m%d-%H%M%S")}_{cap.id}.json'), 'w') as fh:
@@ -357,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, a.detect(cid))
                 if method == 'POST' and act == 'pose':
                     b = self._body()
+                    if b.get('tf_echo'):
+                        return self._send(200, a.set_pose(cid, tf.parse_tf_echo(b['tf_echo']), 'tf2_echo (ROS) pasted'))
                     return self._send(200, a.set_pose(cid, b.get('flange_posx'), b.get('pose_source') or 'manual test input'))
                 if method == 'POST' and act == 'select':
                     return self._send(200, a.select(cid, self._body().get('index')))

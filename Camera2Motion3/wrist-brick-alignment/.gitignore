@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+results/
+data/captures/
+config/calib_wrist.json
+config/tcp.json

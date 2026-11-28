@@ -74,6 +74,17 @@ The included `models/brick_obb.pt` is a **starter model trained only on simulate
 
 Simulated frames are the only exception: with no calibration or TCP file, they use the simulator's own camera mounting and a 150 mm tool, marked as EXAMPLE.
 
+## Staged moves for MoveIt (proposals only)
+
+After **Calculate correction** the two proposals are drawn on the captured image: white dashed = tool now, orange = after stage 1, cyan = after stage 2. Each is a brick-sized footprint in the brick's top plane, with a tick for the tool x direction. With a good calibration, the cyan footprint should sit on the selected brick. The same proposals are in the JSON (`stages`), ready to send to a motion app later. The app never sends them.
+
+1. **`1_rotate`**: turn about the tool Z axis to match the brick yaw. Position unchanged.
+2. **`2_rotate_xy`**: same orientation, plus move the TCP in base X/Y over the brick. Height unchanged.
+
+Each stage gives `moveit_flange` (a `geometry_msgs/PoseStamped` for `link_6` in `base_link`, metres, quaternion x y z w), `moveit_tcp`, and Doosan `posx` values. Plan and execute one stage at a time in MoveIt, at low velocity scaling, then capture again before the next stage.
+The capture pose can be pasted as the output of `ros2 run tf2_ros tf2_echo base_link link_6`.
+Limits: `stages.max_stage1_rotation_deg` (45) and `stages.max_stage2_xy_mm` (60) in `config/settings.json`.
+
 ## Configuration (`config/`)
 
 | File | What it holds |

@@ -99,6 +99,10 @@ def correction(cand, calib, tcp, flange_posx, settings, capture_meta=None):
         flags.append(f'selected detection is {status}: ' + '; '.join(w['text'] for w in cwarn))
     if calib['info'].get('example'):
         flags.append('the wrist calibration is the EXAMPLE file, not a measured calibration')
+    if calib['info'].get('estimate'):
+        flags.append('the wrist calibration is a rough ESTIMATE (scan/photos), not measured on the robot')
+    if tcp['info'].get('estimate'):
+        flags.append('the suction-tool TCP is a rough ESTIMATE (scan/photos), not taught on the robot')
     if tcp['info'].get('example'):
         flags.append('the suction-tool TCP is the EXAMPLE file, not a taught TCP')
     res = calib['info'].get('residual_mm')
@@ -133,8 +137,11 @@ def correction(cand, calib, tcp, flange_posx, settings, capture_meta=None):
         return {'posx': tf.rounded(tf.T_to_posx(T, c_hint), 2), 'position_mm': tf.rounded(T[:3, 3], 2),
                 'z_axis': tf.rounded(T[:3, 2], 4), 'x_axis': tf.rounded(T[:3, 0], 4)}
 
+    stages = _stages(T_bt, T_ft, T_target, p_brick, yaw_tool, settings, flags, c_hint)
     return {
         'suitable': not flags,
+        'stages': stages,
+        'overlay_cam_mm': _overlay(T_bt, stages, p_brick, n_brick, tf.inv_T(T_bc), settings['brick']),
         'flags': flags,
         'motion_command_sent': False,
         'frames': {
@@ -167,3 +174,71 @@ def correction(cand, calib, tcp, flange_posx, settings, capture_meta=None):
                        'note': 'the same correction in the current TCP frame (relative move in tool coordinates)'},
         'computed_at': time.strftime('%Y-%m-%d %H:%M:%S'),
     }
+
+
+def _moveit_pose(T, frame_id):
+    q = tf.R_to_quat(T[:3, :3])
+    p = T[:3, 3] / 1000.0
+    return {'header': {'frame_id': frame_id},
+            'pose': {'position': {'x': round(float(p[0]), 5), 'y': round(float(p[1]), 5), 'z': round(float(p[2]), 5)},
+                     'orientation': {'x': round(q[0], 6), 'y': round(q[1], 6), 'z': round(q[2], 6), 'w': round(q[3], 6)}}}
+
+
+def _footprint(T, p_brick, n_brick, brick):
+    """Tool footprint for the picture: a brick-sized rectangle in the brick top plane, centred where
+    the tool axis meets that plane's level under the TCP, long side along the tool x axis projected
+    into the plane. Points: 4 corners, centre, tip of the x direction."""
+    L, W = float(brick['length_mm']) / 2, float(brick['width_mm']) / 2
+    n = n_brick / np.linalg.norm(n_brick)
+    c = T[:3, 3] + n * float((p_brick - T[:3, 3]) @ n)      # TCP dropped onto the brick plane
+    x = T[:3, 0] - n * float(T[:3, 0] @ n)
+    if np.linalg.norm(x) < 0.2:                             # tool x almost along the normal
+        x = T[:3, 1] - n * float(T[:3, 1] @ n)
+    x = x / np.linalg.norm(x)
+    y = np.cross(n, x)
+    return [c + x * a + y * b for a, b in ((L, W), (-L, W), (-L, -W), (L, -W), (0, 0), (L * 1.25, 0))]
+
+
+def _overlay(T_bt, stages, p_brick, n_brick, T_cb_inv, brick):
+    """Footprints of the current tool and of each stage, in the camera frame (mm), for drawing."""
+    def cam(pts):
+        return [tf.rounded((T_cb_inv @ np.r_[q, 1.0])[:3], 2) for q in pts]
+    out = {'now': cam(_footprint(T_bt, p_brick, n_brick, brick))}
+    for sg in stages:
+        out[sg['stage']] = cam(_footprint(tf.posx_to_T(sg['tcp_posx']), p_brick, n_brick, brick))
+    return out
+
+
+def _stages(T_bt, T_ft, T_target, p_brick, yaw_tool, settings, flags, c_hint):
+    """Proposed staged moves (TCP and flange targets), each a separate MoveIt goal:
+      1 rotate only:   turn about the TCP's own z axis by the brick yaw; TCP position unchanged
+      2 rotate + XY:   stage-1 orientation, TCP moved in base X/Y over the brick centre; height unchanged
+    Approach / contact (Z) is deliberately not proposed yet."""
+    st = settings['stages']
+    T_inv_ft = tf.inv_T(T_ft)
+    R1 = T_bt[:3, :3] @ tf.rot_z(yaw_tool)
+    T1 = tf.to_T(R1, T_bt[:3, 3])
+    p2 = np.array([T_target[0, 3], T_target[1, 3], T_bt[2, 3]])
+    T2 = tf.to_T(R1, p2)
+    out = []
+    for name, T, what in (('1_rotate', T1, 'rotate about the tool axis only (TCP stays where it is)'),
+                          ('2_rotate_xy', T2, 'same rotation, then move the TCP in base X/Y over the brick (height unchanged)')):
+        F = T @ T_inv_ft
+        d = T[:3, 3] - T_bt[:3, 3]
+        rot = tf.angle_deg(T_bt[:3, :3].T @ T[:3, :3])
+        lim = []
+        if name == '1_rotate' and rot > float(st['max_stage1_rotation_deg']):
+            lim.append(f'rotation {rot:.0f} deg is above the stage limit {st["max_stage1_rotation_deg"]:g} deg')
+        if name == '2_rotate_xy' and math.hypot(d[0], d[1]) > float(st['max_stage2_xy_mm']):
+            lim.append(f'XY move {math.hypot(d[0], d[1]):.0f} mm is above the stage limit {st["max_stage2_xy_mm"]:g} mm')
+        out.append({
+            'stage': name, 'what': what,
+            'ok_to_review': not flags and not lim, 'limits': lim,
+            'delta': {'translation_mm': tf.rounded(d, 2), 'xy_mm': round(float(math.hypot(d[0], d[1])), 2),
+                      'rotation_about_tool_z_deg': round(float(yaw_tool), 2), 'total_rotation_deg': round(rot, 2)},
+            'tcp_posx': tf.rounded(tf.T_to_posx(T, c_hint), 2),
+            'flange_posx': tf.rounded(tf.T_to_posx(F, c_hint), 2),
+            'moveit_flange': {'link': st['ee_link'], **_moveit_pose(F, st['frame_id'])},
+            'moveit_tcp': _moveit_pose(T, st['frame_id']),
+        })
+    return out

@@ -4,7 +4,7 @@
 
 Run on Linux, Python 3.13, numpy 2.x, OpenCV 4.x. No camera and no robot.
 
-- **Module and workflow tests: 55 passed** (`python3 -m unittest discover -s tests`)
+- **Module and workflow tests: 61 passed** (`python3 -m unittest discover -s tests`)
   - transforms: posx ↔ 4x4 round trip, inverse, rotation vectors
   - detection on simulated O3R222 frames (224 × 172, 105° × 78°, 1.5 mm noise):
     - one brick: centre within 3 mm in the base frame, yaw within 1°, size within 6 mm, height within 3 mm
@@ -30,6 +30,7 @@ Run on Linux, Python 3.13, numpy 2.x, OpenCV 4.x. No camera and no robot.
   - config: wrong mount, non-rigid matrix, metres instead of mm, the cam2robot calibration format
   - frames: .npz save and load with the pose, mm files converted, replay stepping, live mode without `ifm3dpy` reports an error and doesn't crash
   - HTTP workflow: simulated and recorded data; refused without a pose or calibration; JSON download; saving frames; bad requests
+- **Staged MoveIt proposals: 6 tests** (stage 1 rotates in place, stage 2 moves only in XY, flange and TCP poses agree for an L-shaped tool, limits flagged, quaternion round trip, tf2_echo parsing)
 - **YOLO cross-check: 8 tests** (agreement keeps ok; missing, shifted or rotated box makes it uncertain; YOLO-only brick reported; low-confidence extras ignored; no model means off, not an error)
 - **Starter YOLO model** `models/brick_obb.pt` (YOLO11n-OBB, 30 epochs on 429 simulated frames, CPU): validation mAP50 0.995 / mAP50-95 0.883 on 71 simulated frames. On the 6 sample frames, every depth candidate was confirmed (IoU 0.81–0.98). Limitation: on touching bricks, YOLO also drew one box over both, so it did not catch that case. The depth detector's size warning still does.
 - **Browser click-through** (`tools/browser_smoke.py`, headless Chrome): Capture → Detect → select → Calculate, in simulated and replay mode. The labels are correct, and there were no page errors.

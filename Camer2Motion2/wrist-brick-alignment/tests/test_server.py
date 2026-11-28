@@ -68,6 +68,14 @@ class Workflow(unittest.TestCase):
         self.assertIn('O3R user frame', r['camera_frame']['name'])
         self.assertEqual(r['units']['length'], 'mm')
         self.assertTrue(any('EXAMPLE' in f for f in r['correction']['flags']))
+        # stage picture: stage 2 footprint lands on the detected brick, all in view
+        ov = r['correction']['overlay_px']
+        self.assertEqual(set(ov), {'now', '1_rotate', '2_rotate_xy'})
+        self.assertTrue(ov['2_rotate_xy']['in_view'])
+        cu, cv = d['detection']['candidates'][0]['centre_px']
+        u2, v2 = ov['2_rotate_xy']['px'][4]
+        self.assertLess(((u2 - cu) ** 2 + (v2 - cv) ** 2) ** 0.5, 3.0)
+        self.assertEqual(ov['now']['px'][4], ov['1_rotate']['px'][4])   # stage 1 does not move the TCP
         code, raw = self.call(f'/api/capture/{cid}/result.json', raw=True)
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(raw)['capture']['id'], cid)

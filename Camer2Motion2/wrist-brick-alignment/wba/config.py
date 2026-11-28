@@ -60,6 +60,12 @@ DEFAULTS = {
         'max_angle_diff_deg': 12.0,
         'yolo_only_min_conf': 0.5,     # YOLO box with no depth candidate is reported above this
     },
+    'stages': {                        # staged moves proposed for MoveIt (never sent by this app)
+        'frame_id': 'base_link',       # MoveIt planning frame = the robot base frame of the posx values
+        'ee_link': 'link_6',           # the link MoveIt moves (the flange); the TCP pose is given too
+        'max_stage1_rotation_deg': 45.0,
+        'max_stage2_xy_mm': 60.0,
+    },
     'server': {'bind': '127.0.0.1', 'port': 8090},
     'calibration_file': 'config/calib_wrist.json',
     'tcp_file': 'config/tcp.json',
@@ -131,6 +137,7 @@ def load_calibration(path):
             'residual_mm': None if res is None or (isinstance(res, float) and math.isnan(res)) else float(res),
             'n_samples': d.get('n_samples'), 'created': d.get('created', ''), 'note': d.get('note', ''),
             'camera_frame': d.get('camera_frame', ''), 'example': bool(d.get('example', False)),
+            'estimate': bool(d.get('estimate', False)),
             'posx': tf.rounded(d['posx'] if 'posx' in d else tf.T_to_posx(T), 3),
         },
     }
@@ -144,4 +151,5 @@ def load_tcp(path):
     T = _T_from(d, path)
     return {'T_flange_tcp': T,
             'info': {'file': path, 'note': d.get('note', ''), 'example': bool(d.get('example', False)),
+                     'estimate': bool(d.get('estimate', False)),
                      'posx': tf.rounded(d['posx'] if 'posx' in d else tf.T_to_posx(T), 3)}}
