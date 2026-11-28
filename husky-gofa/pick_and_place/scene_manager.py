@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Spawn the scene in Gazebo and mirror its world poses into MoveIt."""
 
+import math
 import sys
 import threading
 import time
@@ -25,7 +26,7 @@ import scene
 WORLD = "warehouse"
 NS = "/a200_0000"
 ROBOT_MODEL = "a200_0000/robot"
-MODEL_NAMES = (scene.TABLE_NAME, scene.BRICK_NAME)
+MODEL_NAMES = (scene.TABLE_NAME, *scene.BRICK_NAMES)
 POSE_TIMEOUT = 15.0
 SERVICE_TIMEOUT = 20.0
 
@@ -138,17 +139,23 @@ class SceneManager(Node):
                     request.entity.name = name
                     request.entity.type = Entity.MODEL
                     self.call(self.delete, request, f"deleting {name}")
-            for name, sdf, origin in (
-                (scene.TABLE_NAME, scene.table_sdf(), scene.TABLE_ORIGIN),
-                (scene.BRICK_NAME, scene.brick_sdf(), scene.BRICK_ORIGIN),
-            ):
+            models = [(scene.TABLE_NAME, scene.table_sdf(), scene.TABLE_ORIGIN, 0.0)]
+            models.extend(
+                (name, scene.brick_sdf(name, origin, yaw, color), origin, yaw)
+                for name, origin, yaw, color in zip(
+                    scene.BRICK_NAMES, scene.BRICK_ORIGINS, scene.BRICK_YAWS,
+                    scene.BRICK_COLORS,
+                )
+            )
+            for name, sdf, origin, yaw in models:
                 request = SpawnEntity.Request()
                 request.entity_factory.name = name
                 request.entity_factory.sdf = sdf
                 request.entity_factory.pose.position.x = origin[0]
                 request.entity_factory.pose.position.y = origin[1]
                 request.entity_factory.pose.position.z = origin[2]
-                request.entity_factory.pose.orientation.w = 1.0
+                request.entity_factory.pose.orientation.z = math.sin(yaw / 2)
+                request.entity_factory.pose.orientation.w = math.cos(yaw / 2)
                 self.call(self.spawn, request, f"spawning {name}")
             self.synchronize(after=time.monotonic())
 
@@ -157,10 +164,12 @@ class SceneManager(Node):
         planning_scene = PlanningScene()
         planning_scene.is_diff = True
         planning_scene.robot_state.is_diff = True
-        for name, boxes, rgb in (
-            (scene.TABLE_NAME, scene.TABLE_BOXES, (0.55, 0.38, 0.22)),
-            (scene.BRICK_NAME, (scene.BRICK_BOX,), (0.65, 0.19, 0.12)),
-        ):
+        objects = [(scene.TABLE_NAME, scene.TABLE_BOXES, (0.55, 0.38, 0.22))]
+        objects.extend(
+            (name, (scene.BRICK_BOX,), tuple(float(c) for c in color.split()[:3]))
+            for name, color in zip(scene.BRICK_NAMES, scene.BRICK_COLORS)
+        )
+        for name, boxes, rgb in objects:
             planning_scene.world.collision_objects.append(
                 collision_object(name, pose_in_base(poses[ROBOT_MODEL], poses[name]), boxes))
             color = ObjectColor()
@@ -191,7 +200,7 @@ class SceneManager(Node):
             response.message = str(error)
         else:
             response.success = True
-            response.message = "table and brick reset"
+            response.message = "table and three bricks reset"
         return response
 
     def run(self):

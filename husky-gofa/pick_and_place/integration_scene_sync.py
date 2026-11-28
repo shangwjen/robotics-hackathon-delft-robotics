@@ -84,6 +84,11 @@ class SceneSyncTest(unittest.TestCase):
                 return obj.pose
         return None
 
+    def object_ids(self):
+        if self.last_scene is None:
+            return set()
+        return {obj.id for obj in self.last_scene.world.collision_objects}
+
     def set_pose(self, name, x, y, z, yaw=0.0):
         request = (f'name: "{name}" position: {{x: {x} y: {y} z: {z}}} '
                    f'orientation: {{z: {math.sin(yaw / 2)} w: {math.cos(yaw / 2)}}}')
@@ -105,6 +110,7 @@ class SceneSyncTest(unittest.TestCase):
     def test_spawn_move_and_reset(self):
         self.wait_for(lambda: self.manager.ready)
         self.wait_for(lambda: self.object_pose(scene.TABLE_NAME) is not None)
+        self.wait_for(lambda: set(scene.BRICK_NAMES).issubset(self.object_ids()))
         table = self.object_pose(scene.TABLE_NAME)
         self.assertAlmostEqual(table.position.x, scene.TABLE_ORIGIN[0] - 0.25, places=2)
         self.assertAlmostEqual(table.position.z, scene.TABLE_ORIGIN[2] - 0.13, places=2)
@@ -136,7 +142,9 @@ class SceneSyncTest(unittest.TestCase):
         self.assertTrue(future.result().success, future.result().message)
         self.wait_for(lambda: self.last_poses is not None and all(
             sum(p.child_frame_id == name for p in self.last_poses) == 1 for name in MODEL_NAMES))
-        self.wait_for(lambda: abs(self.object_pose(scene.BRICK_NAME).position.x - 0.92) < 0.02)
+        self.wait_for(lambda: abs(
+            self.object_pose(scene.BRICK_NAME).position.x - scene.BRICK_ORIGINS[0][1]
+        ) < 0.02)
 
 
 if __name__ == "__main__":

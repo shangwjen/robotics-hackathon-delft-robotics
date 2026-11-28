@@ -37,6 +37,21 @@ class SceneGeometryTest(unittest.TestCase):
         for axis in ("ixx", "iyy", "izz"):
             self.assertGreater(float(inertial.findtext(f"inertia/{axis}")), 0)
 
+    def test_three_bricks_have_distinct_poses_and_orientations(self):
+        self.assertEqual(len(set(scene.BRICK_NAMES)), 3)
+        self.assertEqual(len(set(scene.BRICK_YAWS)), 3)
+        for name, origin, yaw, color in zip(
+                scene.BRICK_NAMES, scene.BRICK_ORIGINS, scene.BRICK_YAWS,
+                scene.BRICK_COLORS):
+            model = ET.fromstring(scene.brick_sdf(name, origin, yaw, color)).find("model")
+            self.assertEqual(model.get("name"), name)
+            self.assertEqual(
+                tuple(float(value) for value in model.findtext("pose").split()[:3]),
+                origin,
+            )
+            self.assertAlmostEqual(float(model.findtext("pose").split()[5]), yaw)
+            self.assertEqual(model.findtext("./link/visual/material/diffuse"), color)
+
 
 if __name__ == "__main__":
     unittest.main()

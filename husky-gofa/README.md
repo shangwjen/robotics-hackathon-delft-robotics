@@ -24,24 +24,38 @@ Stop with `docker compose down`.
 
 ## Table and brick
 
-The simulation starts with a 1.5 x 1 x 1 m table and a 0.20 x 0.10 x 0.08 m dynamic brick
-beside the Husky. They appear in Gazebo and in RViz's MotionPlanning planning scene. Their
-positions are provisional: arm reachability and clearance in the warehouse have not been
-verified. The table stays fixed in Gazebo's world; a scene manager uses Gazebo poses to update
-the MoveIt objects as the robot or brick moves. Updates are periodic, not instantaneous: stop
-the base before planning arm motions.
+The simulation starts with a 1.5 x 1 x 1 m table and three 0.20 x 0.10 x 0.08 m dynamic gray
+bricks with different yaw angles. They appear in Gazebo and in RViz's MotionPlanning planning
+scene. Their positions are provisional: arm reachability and clearance in the warehouse have
+not been verified. The table stays fixed in Gazebo's world; a scene manager uses Gazebo poses to
+update the MoveIt objects as the robot or bricks move. Updates are periodic, not instantaneous:
+stop the base before planning arm motions.
 
-To reset the table and brick, with Gazebo unpaused, the robot stationary and no arm motion in
+A fixed RGB camera is mounted beside the GoFa flange. Its image and calibration are bridged to
+`/a200_0000/wrist_camera/image_raw` and `/a200_0000/wrist_camera/camera_info`. The initial
+perception milestone detects gray, flat brick tops using the known brick height and camera
+geometry, then publishes labeled footprint markers on `/a200_0000/brick_markers`. In RViz, add
+a **MarkerArray** display for that topic and an **Image** display for
+`/a200_0000/wrist_camera/image_raw`. Keep the Husky parked and let the wrist settle while
+surveying. The sensor is configured for 10 Hz; a live software-rendered smoke test measured
+about 3.5–4 Hz. The camera mount and detector thresholds are provisional. The live test verified
+the image, calibration, and TF connections, but did not yet validate brick footprints at the
+default or existing named arm poses; localization still needs surveyed overhead poses and
+calibration. This prototype does not provide a pick action, robust occlusion handling, or a
+grasp model.
+
+To reset the table and bricks, with Gazebo unpaused, the robot stationary and no arm motion in
 progress:
 
 ```bash
 docker exec husky-gofa bash -lc 'source /opt/ros/humble/setup.bash; ros2 service call /a200_0000/reset_pick_place_scene std_srvs/srv/Trigger "{}"'
 ```
 
-Check `/tmp/scene.log` and `/tmp/scene-bridge.log` inside the container for scene errors. If
-the scene manager or bridge exits, the simulator shuts down rather than continuing to plan
-with stale collision objects. Do not manually attach the brick in MoveIt: grasping and attached
-object synchronization are not implemented yet.
+Check `/tmp/scene.log`, `/tmp/scene-bridge.log`, and `/tmp/perception.log` inside the container
+for scene, camera bridge, or detector errors. If the scene manager, bridge, or detector exits,
+the simulator shuts down rather than continuing without the expected scene/perception services.
+Do not manually attach a brick in MoveIt: grasping and attached-object synchronization are not
+implemented yet.
 
 ## Use it from ROS 2
 
@@ -84,6 +98,7 @@ and `reach_front`.
 | `config/moveit.yaml`, `launch/moveit.launch.py` | MoveIt for the arm, with the joint limits from ROS-Industrial's package |
 | `bin/start-sim` | Starts Gazebo, the controllers, MoveIt and RViz |
 | `pick_and_place/scene.py`, `pick_and_place/scene_manager.py` | Shared scene geometry, Gazebo spawning and MoveIt synchronization |
+| `pick_and_place/wrist_camera_detector.py` | Known-height gray-brick localization and RViz footprint markers |
 | `examples/drive_and_reach.py` | A plain ROS 2 example: drive, then send the arm a trajectory |
 
 ## Notes

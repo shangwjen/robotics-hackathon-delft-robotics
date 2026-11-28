@@ -4,16 +4,33 @@
 
 Use a single RGB camera mounted near the GoFa end effector to survey several gray concrete-like bricks. Let a caller select one detected brick, pick it, and place it elsewhere on the same table. Check the motion of the arm, tool, camera housing, and carried brick against the table and neighboring bricks throughout the operation.
 
-This is an implementation plan. The first milestone is perception alone. With the Husky parked, move the wrist between two survey poses and show a labeled footprint for each brick in RViz. The footprints should stay on the same physical bricks as the image changes.
+The first milestone is perception alone. With the Husky parked, move the wrist between two survey poses and show a labeled footprint for each brick in RViz. The footprints should stay on the same physical bricks as the image changes.
+
+## Implementation status
+
+The initial perception prototype is implemented: three differently oriented gray bricks are
+spawned and synchronized to MoveIt; a flange-mounted RGB camera publishes image and calibration
+topics; and a known-height, grayscale quadrilateral detector projects brick footprints into
+table coordinates and publishes labeled RViz markers when detections pass physical-size
+checks. Add MarkerArray and Image displays in RViz to inspect them. A live software-rendered
+smoke test verified the image, calibration, TF and marker topics, but did not yet validate brick
+footprints from the default or existing named arm poses; the current view needs surveyed
+overhead poses and camera calibration before this milestone can be accepted. The sensor is
+configured for 10 Hz; the live image stream ran at about 3.5–4 Hz. Camera TF is looked up at
+the image timestamp, with a bounded 1 s latest-transform fallback for sensor/TF timing skew.
+The detector also uses the latest Gazebo world poses, so the Husky and arm should remain parked
+while surveying. Stable IDs are nearest-center tracks and are not robust to long occlusion or a
+scene reset. No caller selection, grasping, manipulation action, or recovery workflow is
+implemented yet.
 
 ## Starting point in this repository
 
 | Existing component | Integration point |
 |---|---|
-| [Scene geometry](../pick_and_place/scene.py) | Defines a 1.50 × 1.00 m table, a 0.20 × 0.10 × 0.08 m brick of mass 1 kg, and provisional pickup and placement locations. The tabletop is 1.00 m above the world origin. |
-| [Scene manager](../pick_and_place/scene_manager.py) | Spawns and resets Gazebo entities and expresses their collision geometry in `base_link` for MoveIt. Extend the single-brick lifecycle to cover multiple objects and a carried object. |
-| [Arm mounting Xacro](../urdf/gofa_on_husky.urdf.xacro) | Adds the GoFa to the Husky. Define the fixed wrist camera mount here or include a camera Xacro from this file. |
-| [Startup](../bin/start-sim) | Starts Gazebo, controllers, MoveIt, the scene bridge, scene synchronization, and RViz. Launch the camera bridge and detector with simulation time. |
+| [Scene geometry](../pick_and_place/scene.py) | Defines a 1.50 × 1.00 m table and three 0.20 × 0.10 × 0.08 m bricks of mass 1 kg, with provisional poses. The tabletop is 1.00 m above the world origin. |
+| [Scene manager](../pick_and_place/scene_manager.py) | Spawns and resets Gazebo entities and expresses their collision geometry in `base_link` for MoveIt. |
+| [Arm mounting Xacro](../urdf/gofa_on_husky.urdf.xacro) | Adds the GoFa and provisional fixed wrist-camera housing/sensor to the Husky. |
+| [Startup](../bin/start-sim) | Starts Gazebo, controllers, MoveIt, scene/image bridges, scene synchronization, perception, and RViz. |
 | [MoveIt configuration](../config/moveit.yaml) | Plans for the six-joint group `arm_0`. Use the actual tool-center transform when constructing an end-effector goal. |
 | [Pick-and-place plan](PICK_AND_PLACE_PLAN.md) | Describes the simulated grasp and the relationship between Gazebo objects and MoveIt collision objects. |
 
