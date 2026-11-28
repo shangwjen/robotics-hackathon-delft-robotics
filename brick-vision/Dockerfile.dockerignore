@@ -1,0 +1,14 @@
+**
+!brick-vision/
+!brick-vision/requirements.txt
+!brick-vision/brick_vision/
+!brick-vision/brick_vision/*.py
+!brick-vision/brick_vision/web/
+!brick-vision/brick_vision/web/**
+!brick-vision/tests/
+!brick-vision/tests/*.py
+!husky-gofa/
+!husky-gofa/pick_and_place/
+!husky-gofa/pick_and_place/layout.py
+!husky-gofa/config/
+!husky-gofa/config/brick_layout.yaml

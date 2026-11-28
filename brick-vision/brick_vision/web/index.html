@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brick Vision</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div>
+          <p class="eyebrow">IFM O3R LIVE INSPECTION</p>
+          <h1>Brick Vision</h1>
+        </div>
+      </div>
+      <div id="connectionBadge" class="connection pending">
+        <span class="connection-dot"></span>
+        <span id="connectionLabel">Connecting</span>
+      </div>
+    </header>
+
+    <section class="summary" aria-label="Camera status">
+      <div class="summary-item">
+        <span class="label">Vision processor</span>
+        <strong id="deviceName">—</strong>
+        <small id="deviceAddress">—</small>
+      </div>
+      <div class="summary-item">
+        <span class="label">Firmware</span>
+        <strong id="firmware">—</strong>
+        <small>OVP811</small>
+      </div>
+      <div class="summary-item">
+        <span class="label">Active stream</span>
+        <strong id="activePort">—</strong>
+        <small id="activeKind">Waiting for camera</small>
+      </div>
+      <div class="summary-item">
+        <span class="label">Frame rate</span>
+        <strong><span id="fps">—</span> <em>fps</em></strong>
+        <small id="frameAge">No frame</small>
+      </div>
+      <div class="summary-item">
+        <span class="label">Point sample</span>
+        <strong id="pointCount">—</strong>
+        <small>valid points shown</small>
+      </div>
+    </section>
+
+    <section class="stream-nav">
+      <div>
+        <p class="eyebrow">CAMERA HEADS</p>
+        <div id="portTabs" class="port-tabs" role="tablist" aria-label="Camera streams"></div>
+      </div>
+      <div class="toolbar">
+        <button id="pauseButton" class="button secondary" type="button">Pause</button>
+        <button id="resetViewButton" class="button" type="button">Reset 3D view</button>
+      </div>
+    </section>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <section class="workspace">
+      <article id="cloudCard" class="card cloud-card">
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">SPATIAL VIEW</p>
+            <h2>3D point cloud</h2>
+          </div>
+          <div class="legend"><span></span>Near <i></i> Far</div>
+        </div>
+        <div id="cloudStage" class="cloud-stage">
+          <canvas id="pointCloud" aria-label="Interactive 3D point cloud"></canvas>
+          <div id="cloudEmpty" class="empty-state">
+            <div class="empty-cube" aria-hidden="true"></div>
+            <strong>Waiting for 3D data</strong>
+            <span>Select a 3D port that is in RUN state.</span>
+          </div>
+          <div class="axis-hint" aria-hidden="true"><b>Z</b><span>Y</span><i>X</i></div>
+          <div class="interaction-hint">Drag to rotate · Wheel to zoom</div>
+        </div>
+      </article>
+
+      <aside class="image-column">
+        <article id="cameraCard" class="card image-card">
+          <div class="card-heading compact">
+            <div>
+              <p class="eyebrow">OPTICAL</p>
+              <h2>Camera feed</h2>
+            </div>
+            <span class="live-chip">LIVE</span>
+          </div>
+          <div class="image-stage"><img id="cameraFeed" alt="Live O3R camera feed"></div>
+        </article>
+
+        <article id="amplitudeCard" class="card image-card">
+          <div class="card-heading compact">
+            <div>
+              <p class="eyebrow">2D INTENSITY</p>
+              <h2>Camera / amplitude feed</h2>
+            </div>
+            <span class="live-chip">LIVE</span>
+          </div>
+          <div class="image-stage"><img id="amplitudeFeed" alt="O3R amplitude image"></div>
+        </article>
+
+        <article id="distanceCard" class="card image-card">
+          <div class="card-heading compact">
+            <div>
+              <p class="eyebrow">RANGE MAP</p>
+              <h2>Depth</h2>
+            </div>
+          </div>
+          <div class="image-stage"><img id="distanceFeed" alt="Colorized O3R distance image"></div>
+        </article>
+      </aside>
+    </section>
+
+    <footer>
+      <span id="lastFrame">No frame received</span>
+      <span>Browser receives downsampled previews; metric XYZ stays available in the API.</span>
+    </footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

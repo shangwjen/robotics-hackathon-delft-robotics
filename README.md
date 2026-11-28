@@ -12,6 +12,8 @@ robots. Each folder is one simulation in Docker, built from the robot makers' ow
 
 The first two run on any recent Linux laptop without a GPU. Isaac Sim needs an NVIDIA RTX card.
 
+The standalone [brick vision pipeline](brick-vision/README.md) compares detectors on recorded photos and estimates observed paving progress against the Husky/GoFa layout.
+
 ## Before you start
 
 - **Docker** with the Compose plugin (`docker compose version`). For Isaac Sim, also the
