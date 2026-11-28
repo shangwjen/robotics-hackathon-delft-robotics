@@ -1,0 +1,3 @@
+# Core (simulated + replay modes, tests)
+numpy>=1.22
+opencv-python-headless>=4.6
