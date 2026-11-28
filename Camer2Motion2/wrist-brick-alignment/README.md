@@ -9,6 +9,37 @@ O3R222 frame ──► Capture ──► Detect bricks ──► select brick �
  (live / recorded / simulated)   OpenCV + depth   (operator)       calibration + TCP + robot pose
 ```
 
+## Docker Compose on Windows (Ubuntu / WSL2)
+
+Start Docker Desktop and enable WSL integration for your Ubuntu distribution. Run these commands in Ubuntu from the `wrist-brick-alignment` folder:
+
+```bash
+docker compose up --build
+```
+
+Open [http://127.0.0.1:8091/](http://127.0.0.1:8091/) in your Windows browser. Compose starts in live mode on VPU `169.254.139.12` and selects `port4` for wrist depth. Use the local host port `8091` to leave `8090` available for the Pile Inspector.
+
+| VPU port | Stream | Use |
+|---|---|---|
+| `port1` | Fixed monitoring, 3D | Depth preview and capture for future monitoring work |
+| `port2` | Wrist, 2D | RGB preview |
+| `port3` | Fixed monitoring, 2D | RGB preview for future monitoring work |
+| `port4` | Wrist, 3D | Default for brick detection and calibrated wrist alignment |
+
+Stop with `Ctrl+C` before restarting with different options:
+
+```bash
+WBA_MODE=sim docker compose up                # simulated camera
+WBA_MODE=replay docker compose up             # bundled samples
+IFM3D_IP=169.254.139.12 WBA_CAMERA_PORT=port4 docker compose up
+```
+
+Use the wrist depth port for alignment. The head needs to be in **RUN** state. If the live view is empty, check that Docker can reach the VPU and close other capture apps using the same head.
+
+In the live view, use **Detected ports** and click **Switch** to open another stream. The VPU reports which ports carry 3D depth and which carry 2D RGB. RGB ports show a preview. Capture and detection require a 3D port. For a robot-frame correction, use the VPU and wrist port set at startup and the calibration for that physical head. If the SDK still reports `No meta chunk found` and a correctly selected port has no frames, check that port's RUN state and whether it streams in Vision Assistant with the Docker app stopped. Note the VPU firmware and the port type when troubleshooting.
+
+The container reads `config/`, including your calibration and TCP files, from the checkout. Save Frame writes to `data/captures/` and correction JSON is written to `results/` on Windows. The Compose image includes the depth detector. The optional YOLO cross-check is available via the native setup below.
+
 ## Quick start (Ubuntu 22.04 / 24.04, or WSL2)
 
 ```bash
@@ -17,7 +48,7 @@ cd wrist-brick-alignment
 ./run.sh              # simulated camera: try the whole workflow without hardware
 ./run.sh replay       # recorded frames in data/samples/ (or: ./run.sh replay path/to/file_or_folder)
 ./run.sh live         # the real O3R222 through the VPU (IP and port from config/settings.json)
-./run.sh live 192.168.0.69 port2
+./run.sh live 169.254.139.12 port4
 ./run.sh test         # module and workflow tests
 ```
 
@@ -73,17 +104,6 @@ The included `models/brick_obb.pt` is a **starter model trained only on simulate
 | Pose entered long after the capture | Warning: make sure the robot didn't move |
 
 Simulated frames are the only exception: with no calibration or TCP file, they use the simulator's own camera mounting and a 150 mm tool, marked as EXAMPLE.
-
-## Staged moves for MoveIt (proposals only)
-
-After **Calculate correction** the two proposals are drawn on the captured image: white dashed = tool now, orange = after stage 1, cyan = after stage 2. Each is a brick-sized footprint in the brick's top plane, with a tick for the tool x direction. With a good calibration, the cyan footprint should sit on the selected brick. The same proposals are in the JSON (`stages`), ready to send to a motion app later. The app never sends them.
-
-1. **`1_rotate`**: turn about the tool Z axis to match the brick yaw. Position unchanged.
-2. **`2_rotate_xy`**: same orientation, plus move the TCP in base X/Y over the brick. Height unchanged.
-
-Each stage gives `moveit_flange` (a `geometry_msgs/PoseStamped` for `link_6` in `base_link`, metres, quaternion x y z w), `moveit_tcp`, and Doosan `posx` values. Plan and execute one stage at a time in MoveIt, at low velocity scaling, then capture again before the next stage.
-The capture pose can be pasted as the output of `ros2 run tf2_ros tf2_echo base_link link_6`.
-Limits: `stages.max_stage1_rotation_deg` (45) and `stages.max_stage2_xy_mm` (60) in `config/settings.json`.
 
 ## Configuration (`config/`)
 

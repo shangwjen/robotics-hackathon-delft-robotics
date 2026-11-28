@@ -1,8 +1,34 @@
-# Brick Pile Inspector — Ubuntu and WSL
+# Brick Pile Inspector on Ubuntu, WSL, and Mac
 
 This page shows the live O3R 3D amplitude image and uses OpenAI to propose outlines for visible bricks. It uses the matching XYZ frame to report an estimated 3D point for each outline where enough valid depth is available. It does not control the robot.
 
-## 1. What you need
+## Run on a Mac with Ubuntu
+
+Run the inspector inside an Ubuntu VM and connect it directly to the OVP over Ethernet. The pinned [ifm3dpy 1.6.16 release](https://pypi.org/project/ifm3dpy/1.6.16/#files) provides Linux ARM64 and x86-64 wheels. Use Ubuntu 24.04 ARM64 on Apple Silicon or Ubuntu 24.04 AMD64 on an Intel Mac. Ubuntu 24.04 provides Python 3.12.
+
+1. Create a VM in UTM using an Ubuntu 24.04 ISO for your Mac's CPU. Ubuntu Desktop lets you open the inspector in the guest browser. See [Ubuntu ARM64 images](https://cdimage.ubuntu.com/releases/24.04/release/), [Ubuntu AMD64 images](https://releases.ubuntu.com/24.04/), and the [UTM Ubuntu installation guide](https://docs.getutm.app/guides/ubuntu/).
+2. Keep a **Shared** network adapter in the VM for package downloads and OpenAI access. With the VM powered off, add a second adapter in **Bridged** mode and select the Mac's physical Ethernet or USB Ethernet adapter connected to the OVP. See the [UTM Apple Virtualization network settings](https://docs.getutm.app/settings-apple/devices/network/) or [UTM QEMU network settings](https://docs.getutm.app/settings-qemu/devices/network/network/).
+3. Inside Ubuntu, run `ip -br link` and `ip -br addr` to identify the camera-facing interface. If it already has an address on the VPU's subnet, continue to the Ubuntu setup below. For a VPU at `169.254.139.12`, the following example adds an unused link-local address to the bridged interface for the current boot. Replace `enp0s2` with the actual interface and leave the default route on the shared adapter.
+
+   ```bash
+   CAMERA_IF=enp0s2
+   sudo ip link set dev "$CAMERA_IF" up
+   sudo ip addr add 169.254.139.10/16 dev "$CAMERA_IF"
+   ip route get 169.254.139.12
+   ```
+
+   Check that the route shows the camera-facing interface. If the VPU instead uses `192.168.0.69/24`, use an unused address in that subnet, such as `192.168.0.10/24`, and check the route to `192.168.0.69`.
+4. Follow the Ubuntu steps below from inside the VM. Open [http://127.0.0.1:8090/](http://127.0.0.1:8090/) in the Ubuntu browser.
+
+To open the page in the Mac browser, forward the port over SSH. With SSH running in Ubuntu (`sudo apt install openssh-server`), find the VM's shared-network IP using `ip -br addr`. Run this from a separate **Mac** terminal and keep the SSH session open.
+
+```bash
+ssh -N -L 127.0.0.1:8090:127.0.0.1:8090 ubuntu-user@VM_SHARED_IP
+```
+
+Replace `ubuntu-user@VM_SHARED_IP` with your Ubuntu username and the VM's shared-network address. Open [http://127.0.0.1:8090/](http://127.0.0.1:8090/) on the Mac.
+
+## 1. What you need on Ubuntu or WSL
 
 - Ubuntu, or Ubuntu running under WSL 2 on Windows, with a supported 64-bit Python 3.10–3.13 installation and internet access.
 - The repository checked out on that computer, including the `brick-vision` folder.
@@ -32,7 +58,7 @@ sudo apt update
 sudo apt install python3 python3-venv python3-pip
 ```
 
-The launcher will create a separate `.venv-pile` environment and install the project's Python packages. The first installation needs internet access; later starts also check the requirements. If the camera SDK cannot be installed, check the Python version and CPU architecture against the available `ifm3dpy` wheels.
+The launcher creates a separate `.venv-pile` environment and installs the project's Python packages. The first installation needs internet access. For a fresh environment, set `BRICK_VISION_PYTHON=python3.12` before launch if your default `python3` is outside the supported range and Python 3.12 is installed.
 
 ## 4. Set the address and API key
 
@@ -44,7 +70,7 @@ read -rsp 'OpenAI API key: ' OPENAI_API_KEY; echo
 export OPENAI_API_KEY
 ```
 
-Replace the IP if necessary. Paste your key at the prompt and press Enter; it will not be displayed. Do not share the key or commit it to Git. These settings apply to the current terminal session. The application reads `OPENAI_API_KEY` from the environment; it does not automatically read the `Secret/secret` file.
+Replace the IP if necessary. Paste your key at the prompt and press Enter. The terminal hides what you type. These settings apply to the current terminal session. You can start the live camera preview with just `IFM3D_IP`. To enable analysis later, export the key and restart the inspector.
 
 Optionally choose a different vision-capable model supported by your account:
 
@@ -55,14 +81,14 @@ export OPENAI_VISION_MODEL=gpt-6.2-sol
 ## 5. Start the page
 
 ```bash
-./start-pile-ubuntu.sh
+bash start-pile-ubuntu.sh
 ```
 
 Leave the terminal running. In a browser on the same computer open:
 
 **http://127.0.0.1:8090**
 
-For WSL, try **http://localhost:8090** in the Windows browser. If it doesn't open, check WSL networking and the terminal for errors. Press **Ctrl+C** in the terminal to stop the server.
+For WSL, use **http://localhost:8090** in the Windows browser. Press **Ctrl+C** in the terminal to stop the server.
 
 ## 6. Capture and analyze
 

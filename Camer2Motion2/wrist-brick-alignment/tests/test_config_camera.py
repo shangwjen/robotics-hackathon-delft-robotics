@@ -1,7 +1,10 @@
 """Calibration / TCP files, saved frames, replay."""
 import os
+import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -49,6 +52,62 @@ class ConfigFiles(unittest.TestCase):
                                       'residual_deg': None, 'n_samples': 8, 'created': 'x', 'note': '', 'posx': [10, 20, 30, 0, 0, 0]})
         c = config.load_calibration(self.p('c.json'))
         self.assertEqual(c['info']['residual_mm'], 1.2)
+
+
+class LivePorts(unittest.TestCase):
+    def setUp(self):
+        self.device = Mock()
+        self.device.ports.return_value = [
+            SimpleNamespace(port='port0', type='3D', pcic_port=50010),
+            SimpleNamespace(port='port2', type='2D', pcic_port=50012),
+        ]
+        self.device.get.side_effect = lambda paths: {'ports': {paths[0].split('/')[-1]: {'state': 'RUN'}}}
+        self.grabber = Mock()
+        self.new_grabber = Mock(return_value=self.grabber)
+        names = (*camera.O3RSource.BUFFERS_3D, 'JPEG_IMAGE')
+        self.buffer_id = SimpleNamespace(**{name: name for name in names})
+        devices = SimpleNamespace(O3R=Mock(return_value=self.device))
+        frames = SimpleNamespace(FrameGrabber=self.new_grabber, buffer_id=self.buffer_id)
+        modules = patch.dict(sys.modules, {'ifm3dpy.device': devices, 'ifm3dpy.framegrabber': frames})
+        modules.start()
+        self.addCleanup(modules.stop)
+
+    def source(self, port):
+        source = camera.O3RSource('169.254.139.12', port)
+        self.addCleanup(source.close)
+        return source
+
+    def test_rgb_port_requests_jpeg_and_has_no_depth_capture(self):
+        source = self.source('port2')
+        self.new_grabber.assert_called_once_with(self.device, pcic_port=50012)
+        self.grabber.start.assert_called_once_with(['JPEG_IMAGE'])
+        jpeg = b'\xff\xd8\xff\xd9'
+        self.grabber.on_new_frame.call_args.args[0](
+            Mock(get_buffer=Mock(return_value=np.frombuffer(jpeg, dtype=np.uint8))))
+        self.assertEqual(source.latest_jpeg(), jpeg)
+        self.assertIsNone(source.latest())
+        self.assertFalse(source.status()['capture_supported'])
+        self.assertEqual([p['kind'] for p in source.status()['ports']], ['3D', '2D'])
+
+    def test_depth_port_uses_xyz_and_discards_stale_frames(self):
+        source = self.source('port0')
+        self.new_grabber.assert_called_once_with(self.device, pcic_port=50010)
+        self.grabber.start.assert_called_once_with(list(camera.O3RSource.BUFFERS_3D))
+        buffers = {'XYZ': np.ones((2, 3, 3)),
+                   'NORM_AMPLITUDE_IMAGE': np.ones((2, 3, 1)),
+                   'CONFIDENCE_IMAGE': np.zeros((2, 3, 1), dtype=np.uint8)}
+        self.grabber.on_new_frame.call_args.args[0](Mock(get_buffer=buffers.__getitem__))
+        self.assertEqual(source.latest().shape, (2, 3))
+        self.assertEqual(source.latest().meta['port'], 'port0')
+        self.assertTrue(source.status()['capture_supported'])
+        source._t_last -= source.MAX_FRAME_AGE_S
+        self.assertIsNone(source.latest())
+        self.assertFalse(source.status()['connected'])
+
+    def test_absent_port_reports_inventory_without_starting_a_grabber(self):
+        source = self.source('port5')
+        self.new_grabber.assert_not_called()
+        self.assertIn('Available ports: port0 (3D), port2 (2D)', source.status()['error'])
 
 
 class Frames(unittest.TestCase):

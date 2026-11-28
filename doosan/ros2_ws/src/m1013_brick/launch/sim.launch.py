@@ -3,10 +3,9 @@
 Based on dsr_bringup2_mujoco.launch.py, but with our own scene, tool and suction plugin.
 The emulator runs in its own container (host:=emulator) and is NOT started here.
 
-moveit:=true also starts MoveIt (move_group + MoveIt RViz) and Doosan's dsr_moveit_controller,
-the same way dsr_moveit_config_m1013/start.launch.py does. DSR_ROBOT2 scripts keep working.
+moveit:=true also starts launch/moveit.launch.py (dsr_moveit_controller, move_group, MoveIt RViz).
+DSR_ROBOT2 scripts keep working.
 """
-import re
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
@@ -14,8 +13,9 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler,
-                            TimerAction, LogInfo)
+from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction,
+                            RegisterEventHandler, TimerAction, LogInfo)
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit, OnProcessStart, OnShutdown
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PathJoinSubstitution
@@ -101,7 +101,9 @@ def launch_setup(context):
 
     after_dsr_ctrl = [mj_rsp, mj_node, mj_spawners, io_bridge]
     if LaunchConfiguration('moveit').perform(context).lower() == 'true':
-        after_dsr_ctrl += moveit_actions(dsr_description, gui, out)
+        after_dsr_ctrl.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(pkg / 'launch' / 'moveit.launch.py')),
+            launch_arguments={'gui': gui}.items()))
     else:
         after_dsr_ctrl.append(rviz)
 
@@ -112,38 +114,6 @@ def launch_setup(context):
 
     return [LogInfo(msg=f'MuJoCo scene: {scene}'), control_node, rsp, jsb, dsr_ctrl, mj_bridge,
             start_mujoco, cleanup]
-
-
-def moveit_actions(dsr_description, gui, out):
-    """dsr_moveit_controller (FollowJointTrajectory into Doosan's driver), then move_group + MoveIt RViz."""
-    from moveit_configs_utils import MoveItConfigsBuilder
-
-    cfg_pkg = f'dsr_moveit_config_{MODEL}'
-    cfg = (MoveItConfigsBuilder(MODEL, 'robot_description', cfg_pkg)
-           .robot_description(file_path=f'config/{MODEL}.urdf.xacro')
-           .robot_description_semantic(file_path='config/dsr.srdf.xacro', mappings={'gripper': 'none'})
-           .trajectory_execution(file_path='config/moveit_controllers.yaml')
-           .planning_pipelines(pipelines=['ompl', 'pilz_industrial_motion_planner'],
-                               default_planning_pipeline='ompl')
-           .to_moveit_configs())
-
-    # Already defined in dsr_controller2.yaml; runs next to dsr_controller2 like in Doosan's MoveIt launch.
-    moveit_ctrl = Node(package='controller_manager', executable='spawner', namespace=NS,
-                       arguments=['dsr_moveit_controller', '-c', 'controller_manager'])
-    # Our robot_description (virtual controller at host:=emulator) overrides the config package's one.
-    move_group = Node(package='moveit_ros_move_group', executable='move_group', namespace=NS, output='screen',
-                      parameters=[cfg.to_dict(), dsr_description])
-
-    rviz_cfg = Path(get_package_share_directory(cfg_pkg)) / 'launch' / 'moveit.rviz'
-    rviz_file = out / 'moveit.rviz'
-    rviz_file.write_text(re.sub(r'Move Group Namespace:.*', f'Move Group Namespace: /{NS}', rviz_cfg.read_text()))
-    rviz = Node(package='rviz2', executable='rviz2', name='rviz2_moveit', output='log',
-                arguments=['-d', str(rviz_file)],
-                parameters=[cfg.planning_pipelines, cfg.robot_description_kinematics, cfg.joint_limits,
-                            cfg.robot_description_semantic, dsr_description],
-                condition=IfCondition(gui))
-
-    return [moveit_ctrl, RegisterEventHandler(OnProcessExit(target_action=moveit_ctrl, on_exit=[move_group, rviz]))]
 
 
 def generate_launch_description():

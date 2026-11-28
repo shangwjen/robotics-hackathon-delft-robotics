@@ -1,0 +1,62 @@
+# MoveIt joint limits for the M1013, used by launch/moveit.launch.py.
+# Copy of dsr_moveit_config_m1013/config/joint_limits.yaml with these position limits changed to the
+# range in Doosan's own robot description (dsr_description2/xacro/macro.m1013.white.xacro):
+#   joints 1, 4, 6: +-360 deg (Doosan's MoveIt config: +-180)
+#   joint 3:        +-160 deg (Doosan's MoveIt config: +-135)
+# Joints 2 (+-95 deg) and 5 (+-135 deg) keep Doosan's MoveIt values on purpose: past those the arm
+# folds into the floor or itself, so a wider range only gives MoveIt worse poses to choose from.
+# The controller's safety joint limits (teach pendant) still apply on top of these; MoveIt's limits
+# must never be wider than those. Check them on the pendant before widening anything here.
+
+# joint_limits.yaml allows the dynamics properties specified in the URDF to be overwritten or augmented as needed
+# Specific joint properties can be changed with the keys [max_position, min_position, max_velocity, max_acceleration]
+# Joint limits can be turned off with [has_velocity_limits, has_acceleration_limits]
+
+# For beginners, we downscale velocity and acceleration limits.
+# You can always specify higher scaling factors (<= 1.0) in your motion requests.  # Increase the values below to 1.0 to always move at maximum speed.
+default_velocity_scaling_factor: 1.0
+default_acceleration_scaling_factor: 1.0
+
+joint_limits:
+  joint_1:
+    has_velocity_limits: true
+    max_velocity: 2.0944
+    has_acceleration_limits: true
+    max_acceleration: 2.0944
+    min_position: -6.2832
+    max_position: 6.2832
+  joint_2:
+    has_velocity_limits: true
+    max_velocity: 2.0944
+    has_acceleration_limits: true
+    max_acceleration: 2.0944
+    min_position: -1.6581
+    max_position: 1.6581
+  joint_3:
+    has_velocity_limits: true
+    max_velocity: 3.14
+    has_acceleration_limits: true
+    max_acceleration: 3.14
+    min_position: -2.7925
+    max_position: 2.7925
+  joint_4:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    min_position: -6.2832
+    max_position: 6.2832
+  joint_5:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    min_position: -2.3562
+    max_position: 2.3562
+  joint_6:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    min_position: -6.2832
+    max_position: 6.2832

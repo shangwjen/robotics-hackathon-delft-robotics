@@ -45,15 +45,39 @@ A suction tool on the flange picks a 20 x 10 x 8 cm brick from one table and dro
 
 ## MoveIt (self-collision-free moves)
 
+MoveIt is an add-on to a running driver (simulator or real robot):
+
 ```bash
-./run.sh brick moveit:=true   # terminal 1: brick scene + MoveIt (move_group, MoveIt RViz, dsr_moveit_controller)
+./run.sh brick moveit:=true   # sim, terminal 1: brick scene + MoveIt in one go
+# or, with any driver already running (./run.sh brick, ./run.sh real <IP>, or the control panel's Connect):
 ./run.sh shell                # terminal 2, then:
-ros2 run m1013_brick move_to_a_moveit.py              # cup to point A, tool pointing +X
-ros2 run m1013_brick move_to_a_moveit.py 550 0 600    # your own cup x y z (mm)
+ros2 launch m1013_brick moveit.launch.py              # dsr_moveit_controller + move_group + MoveIt RViz
 ```
 
-* `move_to_a_moveit.py` attaches a 300 x 300 x 100 mm box to `link_6` (stand-in for the real tool) and lets MoveIt plan around the robot's own links. Tables are not in MoveIt's scene.
-* `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick` and other `DSR_ROBOT2` scripts still work.
+Then, in another terminal (`./run.sh shell`):
+
+```bash
+ros2 run m1013_brick move_to_a_moveit.py              # cup to point A, tool pointing +X
+ros2 run m1013_brick move_to_a_moveit.py 550 0 600    # your own cup x y z (mm)
+ros2 run m1013_brick move_to_b_moveit.py [x y z]      # above the brick, then slowly down until contact
+ros2 run m1013_brick brick_pattern.py                 # several touch-downs in a row (edit B_ABOVE_MM / PATTERN in the file)
+```
+
+Where to change what (all in `ros2_ws/src/m1013_brick/scripts/`):
+
+| File | What it is |
+|---|---|
+| `brick_pattern.py` | **The main file.** `B_ABOVE_MM` (reference cup position above the brick), `DIRECTION` (where the tool looks: `'+x'`, `'-x'`, `'+y'`, `'-y'`, `'down'`), `MAX_DESCENT_MM` (default descent), `PATTERN` (one line per touch-down: offset from `B_ABOVE_MM`, direction, max descent; the last line uses 0 = no descent), `REPEAT`, `STOP_IF_NO_CONTACT`, and `between_steps()` for whatever runs after each touch-down. |
+| `robot_config.py` | Shared settings: tool length, tool box size, tool roll (`TOOL_ROLL_DEG`, how the tool is mounted on joint 6), speeds, contact force, `VACUUM_DELAY_S` (wait after contact before toggling the vacuum), sim brick. |
+| `robot_motion.py` | The building blocks (`Robot.move_to`, `Robot.touch_down`, ...). Every touch-down that makes contact toggles the vacuum (off → on to pick, on → off to release). Normally no need to edit. |
+| `vacuum.py` | Vacuum on/off/toggle (`get_vacuum`, `set_vacuum`, `toggle_vacuum`): control box digital output 12, plus the sim suction topic. |
+| `move_to_a_moveit.py`, `move_to_b_moveit.py` | Single moves (A, or one touch-down at B), with their own target at the top of the file. |
+
+* Every MoveIt move attaches a 300 x 300 x 100 mm box to `link_6` (stand-in for the real tool) and plans around the robot's own links. Tables are not in MoveIt's scene.
+* `dsr_moveit_controller` runs next to `dsr_controller2`, so `./run.sh pick`, the control panel and other `DSR_ROBOT2` scripts still work. Ctrl+C on `moveit.launch.py` stops MoveIt only.
+* A touch-down goes straight down at about 17 mm/s (at most `MAX_DESCENT_MM`) and stops on contact. Real robot: the measured tool force rises by 20 N. Simulation: the emulator measures no forces, so contact is when the tool box reaches the sim brick's top (380 mm).
+* Joint limits: `config/moveit_joint_limits.yaml` widens joints 1, 4, 6 to +-360 deg and joint 3 to +-160 deg (the robot's own range); joints 2 and 5 keep Doosan's MoveIt limits. MoveIt refuses to plan (`START_STATE_INVALID`) when the robot starts outside these limits; the scripts check this first and print which joint is out and by how much (jog it back with the control panel or pendant). Restart `moveit.launch.py` after changing the file.
+* If the panel's Disconnect stops the driver, stop `moveit.launch.py` too and start it again after reconnecting.
 
 ## Real robot
 
