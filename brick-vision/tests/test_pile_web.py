@@ -15,9 +15,9 @@ class PileTests(unittest.TestCase):
   xyz,_,amp,valid=check_array(self.arrays); result=evaluate(self.data,xyz,valid)
   self.assertEqual(len(result),2);self.assertAlmostEqual(result[0]['camera_xyz_m'][2],1.0)
   _,_,_,chosen=create_overlays(np.zeros(amp.shape,dtype=np.uint8),self.data,result)
-  self.assertEqual(chosen['id'],1);self.assertEqual(result[0]['clearance'],'unknown; not checked for tool or robot')
+  self.assertIsNone(chosen);self.assertEqual(result[0]['clearance'],'unknown; not checked for tool or robot')
  def test_invalid_depth_and_shape(self):
-  self.arrays['confidence'][:]=1;xyz,_,_,valid=check_array(self.arrays);result=evaluate(self.data,xyz,valid)
+  self.arrays['confidence'][:]=16384;xyz,_,_,valid=check_array(self.arrays);result=evaluate(self.data,xyz,valid)
   self.assertIsNone(result[0]['camera_xyz_m'])
   self.arrays['amplitude']=np.zeros((4,4))
   with self.assertRaises(ValueError): check_array(self.arrays)
@@ -32,7 +32,7 @@ class PileTests(unittest.TestCase):
     with patch('brick_vision.pile_web.request_model',return_value=self.data):
      request=Request(f'http://127.0.0.1:{server.server_port}/api/analyze',data=json.dumps({'port':'port2'}).encode(),headers={'Content-Type':'application/json'},method='POST')
      with urlopen(request) as resp: result=json.load(resp)
-    self.assertEqual(result['sequence'],42);self.assertEqual(len(result['images']),3);self.assertEqual(result['selected_id'],1)
+    self.assertEqual(result['sequence'],42);self.assertEqual(len(result['images']),3);self.assertIsNone(result['selected_id']);self.assertEqual(result['brick_count'],2);self.assertEqual(result['coordinate_units'],'metres')
     path=Path(result['capture_folder']);self.assertTrue(all((path/f).is_file() for f in ('frame.npz','01-pile.png','02-bricks.png','03-candidate.png','result.json')))
    finally: server.shutdown();server.server_close();thread.join()
 if __name__=='__main__':unittest.main()

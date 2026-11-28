@@ -40,7 +40,7 @@ def check_array(arrays):
     xyz=np.asarray(arrays['xyz']); confidence=np.squeeze(arrays['confidence']); amp=np.squeeze(arrays['amplitude'])
     if xyz.ndim!=3 or xyz.shape[2]!=3 or amp.shape!=xyz.shape[:2] or confidence.shape!=amp.shape:
         raise ValueError('Amplitude, confidence and XYZ pixels are not aligned.')
-    valid=np.isfinite(xyz).all(axis=2) & (np.linalg.norm(xyz,axis=2)>0) & ((confidence.astype(np.uint32)&1)==0)
+    valid=np.isfinite(xyz).all(axis=2) & (np.linalg.norm(xyz,axis=2)>0) & ((confidence.astype(np.uint32)&(1 | 16384))==0)
     return xyz,confidence,amp,valid
 
 def amplitude_image(amp,valid):
@@ -70,11 +70,11 @@ def evaluate(data,xyz,valid):
         # Erode boundaries to reduce mixed-pixel errors. No interpolation or invented depth.
         inner=cv2.erode(mask,np.ones((3,3),np.uint8),iterations=1)>0
         sample=inner & valid; count=int(sample.sum()); support=int(inner.sum())
-        center=np.median(xyz[sample],axis=0).astype(float).tolist() if count>=8 else None
+        center=np.median(xyz[sample],axis=0).astype(float).tolist() if count>=8 and count/max(1,support)>=0.5 else None
         result.append({'id':index,'polygon_px':pts.tolist(),'confidence':brick.confidence,'note':brick.note,
                        'valid_depth_points':count,'depth_support_fraction':round(count/max(1,support),3),
                        'camera_xyz_m':center,'xyz_description':'median of valid interior points, not calibrated brick pose',
-                       'clearance':'unknown; not checked for tool or robot','_mask':mask})
+                       'status':'unverified_visible_proposal','clearance':'unknown; not checked for tool or robot','_mask':mask})
     # Image-space separation is a visualization heuristic only; depth and tool clearance remain unknown.
     for b in result:
         others=occupied.copy()
@@ -93,8 +93,8 @@ def create_overlays(image,data,bricks):
     for b in bricks:
         pts=np.array(b['polygon_px'],np.int32);cv2.polylines(outlines,[pts],True,(80,230,120),1)
         x,y=pts[0];cv2.putText(outlines,str(b['id']),(int(x),int(y)),cv2.FONT_HERSHEY_SIMPLEX,.4,(0,255,0),1,cv2.LINE_AA)
-    candidates=[b for b in bricks if b['camera_xyz_m'] is not None and b['confidence']>=.7 and b['image_clearance_hint']]
-    chosen=min(candidates,key=lambda b:sum(np.mean(b['polygon_px'],axis=0))) if candidates else None
+    # Model outlines and self-reported confidence are not reliable enough to select a pick.
+    chosen=None
     selected=outlines.copy()
     if chosen: cv2.polylines(selected,[np.array(chosen['polygon_px'],np.int32)],True,(0,255,255),3)
     return original,outlines,selected,chosen
@@ -106,7 +106,7 @@ def request_model(image):
     except ImportError: raise ValueError('Install the OpenAI SDK: pip install -r requirements-pile.txt')
     client=OpenAI(timeout=120,max_retries=0)
     try:
-        response=client.responses.parse(model=os.environ.get('OPENAI_VISION_MODEL','gpt-5.4-mini'),input=[{'role':'user','content':[{'type':'input_text','text':PROMPT},{'type':'input_image','image_url':'data:image/png;base64,'+base64.b64encode(encode(image)).decode(),'detail':'high'}]}],text_format=Detection)
+        response=client.responses.parse(model=os.environ.get('OPENAI_VISION_MODEL','gpt-6.2-sol'),input=[{'role':'user','content':[{'type':'input_text','text':PROMPT},{'type':'input_image','image_url':'data:image/png;base64,'+base64.b64encode(encode(image)).decode(),'detail':'high'}]}],text_format=Detection)
     except Exception as exc: raise RuntimeError('OpenAI request failed. Check network, API key, billing, and model access.') from exc
     if response.output_parsed is None: raise ValueError('OpenAI did not return a complete detection.')
     return response.output_parsed
@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             np.savez_compressed(run/'frame.npz',**frame['arrays']);(run/'01-pile.png').write_bytes(encode(img))
             data=request_model(img);bricks=evaluate(data,xyz,valid);original,overlays,selected,chosen=create_overlays(img,data,bricks)
             (run/'02-bricks.png').write_bytes(encode(overlays));(run/'03-candidate.png').write_bytes(encode(selected))
-            result={'port':port,'sequence':frame['sequence'],'received_at':datetime.fromtimestamp(frame['received_ns']/1e9,timezone.utc).isoformat(),'image_size_px':[img.shape[1],img.shape[0]],'bricks':bricks,'selected_id':chosen['id'] if chosen else None,'notes':data.notes,'obstacles':[x.model_dump() for x in data.obstacles], 'capture_folder':str(run),'warning':'Model estimates and median camera-frame points only. Image clearance is unverified; not a pick pose or robot command.'}
+            result={'schema_version':1,'brick_count':len(bricks),'brick_count_description':'unverified proposed visible brick faces, not a verified total', 'coordinate_frame':'O3R XYZ user frame; depends on VPU extrinsics, not robot base', 'coordinate_units':'metres', 'brick_ids':'numbered within this capture only; not persistent', 'port':port,'sequence':frame['sequence'],'received_at':datetime.fromtimestamp(frame['received_ns']/1e9,timezone.utc).isoformat(),'image_size_px':[img.shape[1],img.shape[0]],'bricks':bricks,'selected_id':chosen['id'] if chosen else None,'notes':data.notes,'obstacles':[x.model_dump() for x in data.obstacles], 'capture_folder':str(run),'warning':'UNVERIFIED model outlines may be wrong. Median interior points are not brick poses. No candidate is selected; physical clearance and robot safety are not checked.'}
             (run/'result.json').write_text(json.dumps(result,indent=2,allow_nan=False))
             result['images']=[base64.b64encode(encode(x)).decode() for x in (original,overlays,selected)]
             self.json(200,result)
