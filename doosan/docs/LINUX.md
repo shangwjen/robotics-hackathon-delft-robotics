@@ -121,7 +121,7 @@ Then follow **Part B, steps 3 to 9** in [M1013-control-panel.md](M1013-control-p
 | Panel address | http://localhost:8080 | http://localhost:8080 (only on this laptop) |
 | Simulator | `./run.sh sim` / `brick` | Works on Intel/AMD laptops. The emulator is Intel-only. |
 
-The simulator commands (`sim`, `brick`, `pick` in sim) still use the normal Docker network. Switching between sim and real recreates the container once, and that's expected.
+The simulator commands (`sim`, `brick`, `pick`, and `gui` **without an IP**) still use the normal Docker network. So for the simulator, start the panel with plain `./run.sh gui`. With an IP (`./run.sh gui 192.168.137.100`) it switches to the real-robot network and can't see the emulator. Switching between sim and real recreates the container once, and that's expected.
 
 ## Troubleshooting
 
