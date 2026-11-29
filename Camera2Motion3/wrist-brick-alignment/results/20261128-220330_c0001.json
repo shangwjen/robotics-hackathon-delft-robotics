@@ -1,0 +1,979 @@
+{
+  "app": "wrist-brick-alignment",
+  "version": "0.1.0",
+  "result_type": "LIVE CAMERA result",
+  "source": "live",
+  "source_label": "LIVE CAMERA",
+  "motion_command_sent": false,
+  "capture": {
+    "id": "c0001",
+    "source": "live",
+    "label": "LIVE CAMERA",
+    "captured_at": "2026-11-28T22:03:27.282",
+    "frame_timestamp": "2026-11-28T22:03:27.223",
+    "frame_count": 89,
+    "size": [
+      172,
+      224
+    ],
+    "valid_share": 0.879,
+    "meta": {
+      "camera": "O3R222",
+      "ip": "169.254.139.12",
+      "port": "port4",
+      "extrinsicHeadToUser": {
+        "rotX": -1.501,
+        "rotY": 2.002,
+        "rotZ": -1.648,
+        "transX": 0.31,
+        "transY": 0.22,
+        "transZ": 0.21
+      },
+      "frame_name": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "frame_axes": "X = viewing direction, Y = left, Z = up (ifm convention)"
+    },
+    "flange_posx": null,
+    "pose_source": "",
+    "detected": true,
+    "selected": 0,
+    "has_result": false
+  },
+  "camera_frame": {
+    "name": "O3R user frame (head frame + extrinsicHeadToUser)",
+    "axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+    "xyz_unit_from_camera": "m",
+    "extrinsicHeadToUser": {
+      "rotX": -1.501,
+      "rotY": 2.002,
+      "rotZ": -1.648,
+      "transX": 0.31,
+      "transY": 0.22,
+      "transZ": 0.21
+    }
+  },
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "pose": "posx [x, y, z, A, B, C], ZYZ Euler"
+  },
+  "brick_config": {
+    "length_mm": 200.0,
+    "width_mm": 100.0,
+    "height_mm": 80.0
+  },
+  "selected_index": 0,
+  "selected_candidate": {
+    "index": 0,
+    "status": "uncertain",
+    "warnings": [
+      {
+        "level": "uncertain",
+        "code": "tilt",
+        "text": "top face tilted 12.0 deg (limit 8)"
+      }
+    ],
+    "outline_px": [
+      [
+        20.8,
+        102.2
+      ],
+      [
+        28.5,
+        41.3
+      ],
+      [
+        148.5,
+        56.3
+      ],
+      [
+        140.8,
+        117.2
+      ]
+    ],
+    "contour_px": [
+      [
+        29,
+        42
+      ],
+      [
+        22,
+        102
+      ],
+      [
+        139,
+        115
+      ],
+      [
+        147,
+        63
+      ],
+      [
+        78,
+        50
+      ],
+      [
+        77,
+        52
+      ],
+      [
+        76,
+        50
+      ],
+      [
+        71,
+        51
+      ],
+      [
+        62,
+        47
+      ]
+    ],
+    "centre_px": [
+      88,
+      82
+    ],
+    "axis_px": [
+      [
+        88,
+        82
+      ],
+      [
+        129,
+        87
+      ]
+    ],
+    "centre_cam_mm": [
+      597.93,
+      104.07,
+      181.86
+    ],
+    "normal_cam": [
+      -0.923,
+      0.3133,
+      0.2233
+    ],
+    "long_axis_cam": [
+      0.164,
+      -0.2047,
+      0.965
+    ],
+    "cam_T_brick": [
+      [
+        0.16395,
+        0.34802,
+        -0.92304,
+        597.93221
+      ],
+      [
+        -0.20469,
+        0.92734,
+        0.31329,
+        104.07075
+      ],
+      [
+        0.965,
+        0.13757,
+        0.22328,
+        181.86099
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "length_mm": 200.7,
+    "width_mm": 100.3,
+    "height_above_table_mm": 93.2,
+    "tilt_deg": 12.03,
+    "plane_rms_mm": 1.39,
+    "valid_depth": 0.962,
+    "edge_support": 0.975,
+    "n_points": 6945,
+    "area_px": 6945,
+    "touches_border": false,
+    "score": 0.894,
+    "yolo": null
+  },
+  "detection": {
+    "candidates": [
+      {
+        "index": 0,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "tilt",
+            "text": "top face tilted 12.0 deg (limit 8)"
+          }
+        ],
+        "outline_px": [
+          [
+            20.8,
+            102.2
+          ],
+          [
+            28.5,
+            41.3
+          ],
+          [
+            148.5,
+            56.3
+          ],
+          [
+            140.8,
+            117.2
+          ]
+        ],
+        "contour_px": [
+          [
+            29,
+            42
+          ],
+          [
+            22,
+            102
+          ],
+          [
+            139,
+            115
+          ],
+          [
+            147,
+            63
+          ],
+          [
+            78,
+            50
+          ],
+          [
+            77,
+            52
+          ],
+          [
+            76,
+            50
+          ],
+          [
+            71,
+            51
+          ],
+          [
+            62,
+            47
+          ]
+        ],
+        "centre_px": [
+          88,
+          82
+        ],
+        "axis_px": [
+          [
+            88,
+            82
+          ],
+          [
+            129,
+            87
+          ]
+        ],
+        "centre_cam_mm": [
+          597.93,
+          104.07,
+          181.86
+        ],
+        "normal_cam": [
+          -0.923,
+          0.3133,
+          0.2233
+        ],
+        "long_axis_cam": [
+          0.164,
+          -0.2047,
+          0.965
+        ],
+        "cam_T_brick": [
+          [
+            0.16395,
+            0.34802,
+            -0.92304,
+            597.93221
+          ],
+          [
+            -0.20469,
+            0.92734,
+            0.31329,
+            104.07075
+          ],
+          [
+            0.965,
+            0.13757,
+            0.22328,
+            181.86099
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 200.7,
+        "width_mm": 100.3,
+        "height_above_table_mm": 93.2,
+        "tilt_deg": 12.03,
+        "plane_rms_mm": 1.39,
+        "valid_depth": 0.962,
+        "edge_support": 0.975,
+        "n_points": 6945,
+        "area_px": 6945,
+        "touches_border": false,
+        "score": 0.894,
+        "yolo": null
+      },
+      {
+        "index": 1,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 60 x 39 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          },
+          {
+            "level": "uncertain",
+            "code": "height",
+            "text": "top face 37 mm above the table, a brick is 80 mm (stacked, tilted, or not a brick)"
+          }
+        ],
+        "outline_px": [
+          [
+            197.7,
+            126.0
+          ],
+          [
+            199.3,
+            99.3
+          ],
+          [
+            214.5,
+            100.2
+          ],
+          [
+            212.9,
+            126.9
+          ]
+        ],
+        "contour_px": [
+          [
+            211,
+            100
+          ],
+          [
+            204,
+            105
+          ],
+          [
+            199,
+            104
+          ],
+          [
+            200,
+            119
+          ],
+          [
+            198,
+            126
+          ],
+          [
+            212,
+            125
+          ],
+          [
+            214,
+            102
+          ]
+        ],
+        "centre_px": [
+          206,
+          114
+        ],
+        "axis_px": [
+          [
+            206,
+            114
+          ],
+          [
+            203,
+            124
+          ]
+        ],
+        "centre_cam_mm": [
+          632.15,
+          26.03,
+          405.87
+        ],
+        "normal_cam": [
+          -0.8821,
+          0.4593,
+          0.1046
+        ],
+        "long_axis_cam": [
+          -0.468,
+          -0.8293,
+          -0.3053
+        ],
+        "cam_T_brick": [
+          [
+            -0.46801,
+            -0.05348,
+            -0.8821,
+            632.15045
+          ],
+          [
+            -0.8293,
+            -0.31829,
+            0.45929,
+            26.03106
+          ],
+          [
+            -0.30533,
+            0.94648,
+            0.10462,
+            405.86835
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 59.5,
+        "width_mm": 38.6,
+        "height_above_table_mm": 36.8,
+        "tilt_deg": 6.16,
+        "plane_rms_mm": 1.7,
+        "valid_depth": 0.967,
+        "edge_support": 0.441,
+        "n_points": 340,
+        "area_px": 340,
+        "touches_border": false,
+        "score": 0.611,
+        "yolo": null
+      },
+      {
+        "index": 2,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "incomplete",
+            "text": "top face is cut off by the image edge: size and centre may be wrong"
+          },
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 61 x 47 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          },
+          {
+            "level": "uncertain",
+            "code": "height",
+            "text": "top face 43 mm above the table, a brick is 80 mm (stacked, tilted, or not a brick)"
+          }
+        ],
+        "outline_px": [
+          [
+            2.0,
+            33.0
+          ],
+          [
+            26.0,
+            33.0
+          ],
+          [
+            26.0,
+            55.0
+          ],
+          [
+            2.0,
+            55.0
+          ]
+        ],
+        "contour_px": [
+          [
+            24,
+            33
+          ],
+          [
+            5,
+            34
+          ],
+          [
+            2,
+            37
+          ],
+          [
+            2,
+            55
+          ],
+          [
+            12,
+            55
+          ],
+          [
+            15,
+            50
+          ],
+          [
+            24,
+            51
+          ],
+          [
+            26,
+            49
+          ],
+          [
+            26,
+            44
+          ],
+          [
+            23,
+            43
+          ],
+          [
+            24,
+            40
+          ],
+          [
+            26,
+            41
+          ]
+        ],
+        "centre_px": [
+          13,
+          44
+        ],
+        "axis_px": [
+          [
+            13,
+            44
+          ],
+          [
+            3,
+            49
+          ]
+        ],
+        "centre_cam_mm": [
+          667.03,
+          151.73,
+          30.51
+        ],
+        "normal_cam": [
+          -0.9307,
+          0.3536,
+          0.0937
+        ],
+        "long_axis_cam": [
+          -0.2428,
+          -0.4055,
+          -0.8813
+        ],
+        "cam_T_brick": [
+          [
+            -0.24275,
+            -0.27363,
+            -0.9307,
+            667.02898
+          ],
+          [
+            -0.40551,
+            -0.84293,
+            0.35359,
+            151.73486
+          ],
+          [
+            -0.88127,
+            0.46324,
+            0.09366,
+            30.51117
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 60.6,
+        "width_mm": 47.2,
+        "height_above_table_mm": 43.0,
+        "tilt_deg": 4.36,
+        "plane_rms_mm": 1.7,
+        "valid_depth": 0.99,
+        "edge_support": 0.966,
+        "n_points": 471,
+        "area_px": 471,
+        "touches_border": true,
+        "score": 0.548,
+        "yolo": null
+      },
+      {
+        "index": 3,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "incomplete",
+            "text": "top face is cut off by the image edge: size and centre may be wrong"
+          },
+          {
+            "level": "uncertain",
+            "code": "tilt",
+            "text": "top face tilted 8.1 deg (limit 8)"
+          },
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 70 x 34 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          },
+          {
+            "level": "uncertain",
+            "code": "height",
+            "text": "top face 43 mm above the table, a brick is 80 mm (stacked, tilted, or not a brick)"
+          }
+        ],
+        "outline_px": [
+          [
+            2.0,
+            13.0
+          ],
+          [
+            15.0,
+            13.0
+          ],
+          [
+            15.0,
+            44.0
+          ],
+          [
+            2.0,
+            44.0
+          ]
+        ],
+        "contour_px": [
+          [
+            6,
+            13
+          ],
+          [
+            2,
+            17
+          ],
+          [
+            2,
+            44
+          ],
+          [
+            11,
+            44
+          ],
+          [
+            15,
+            42
+          ],
+          [
+            15,
+            33
+          ],
+          [
+            8,
+            30
+          ],
+          [
+            12,
+            30
+          ],
+          [
+            14,
+            18
+          ],
+          [
+            13,
+            13
+          ]
+        ],
+        "centre_px": [
+          8,
+          27
+        ],
+        "axis_px": [
+          [
+            8,
+            27
+          ],
+          [
+            8,
+            40
+          ]
+        ],
+        "centre_cam_mm": [
+          678.86,
+          179.53,
+          19.55
+        ],
+        "normal_cam": [
+          -0.8607,
+          0.5084,
+          -0.027
+        ],
+        "long_axis_cam": [
+          -0.5064,
+          -0.8494,
+          0.1489
+        ],
+        "cam_T_brick": [
+          [
+            -0.50636,
+            0.05273,
+            -0.86071,
+            678.8586
+          ],
+          [
+            -0.84937,
+            0.14181,
+            0.50838,
+            179.52779
+          ],
+          [
+            0.14886,
+            0.98849,
+            -0.02702,
+            19.55431
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 70.0,
+        "width_mm": 34.3,
+        "height_above_table_mm": 43.2,
+        "tilt_deg": 8.12,
+        "plane_rms_mm": 1.98,
+        "valid_depth": 0.978,
+        "edge_support": 0.788,
+        "n_points": 380,
+        "area_px": 380,
+        "touches_border": true,
+        "score": 0.524,
+        "yolo": null
+      },
+      {
+        "index": 4,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "incomplete",
+            "text": "top face is cut off by the image edge: size and centre may be wrong"
+          },
+          {
+            "level": "uncertain",
+            "code": "tilt",
+            "text": "top face tilted 9.1 deg (limit 8)"
+          },
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 109 x 52 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          },
+          {
+            "level": "uncertain",
+            "code": "height",
+            "text": "top face 37 mm above the table, a brick is 80 mm (stacked, tilted, or not a brick)"
+          }
+        ],
+        "outline_px": [
+          [
+            2.0,
+            70.0
+          ],
+          [
+            27.0,
+            70.0
+          ],
+          [
+            27.0,
+            122.0
+          ],
+          [
+            2.0,
+            122.0
+          ]
+        ],
+        "contour_px": [
+          [
+            5,
+            70
+          ],
+          [
+            5,
+            84
+          ],
+          [
+            2,
+            89
+          ],
+          [
+            2,
+            107
+          ],
+          [
+            5,
+            110
+          ],
+          [
+            5,
+            122
+          ],
+          [
+            17,
+            122
+          ],
+          [
+            24,
+            113
+          ],
+          [
+            27,
+            113
+          ],
+          [
+            27,
+            105
+          ],
+          [
+            19,
+            101
+          ],
+          [
+            22,
+            78
+          ],
+          [
+            17,
+            74
+          ],
+          [
+            17,
+            70
+          ]
+        ],
+        "centre_px": [
+          14,
+          97
+        ],
+        "axis_px": [
+          [
+            14,
+            97
+          ],
+          [
+            15,
+            115
+          ]
+        ],
+        "centre_cam_mm": [
+          632.7,
+          55.39,
+          29.41
+        ],
+        "normal_cam": [
+          -0.9547,
+          0.2706,
+          0.124
+        ],
+        "long_axis_cam": [
+          -0.2753,
+          -0.9611,
+          -0.0221
+        ],
+        "cam_T_brick": [
+          [
+            -0.27533,
+            0.1132,
+            -0.95466,
+            632.69584
+          ],
+          [
+            -0.9611,
+            -0.05519,
+            0.27065,
+            55.38707
+          ],
+          [
+            -0.02205,
+            0.99204,
+            0.12399,
+            29.41351
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 109.0,
+        "width_mm": 51.8,
+        "height_above_table_mm": 37.4,
+        "tilt_deg": 9.08,
+        "plane_rms_mm": 1.86,
+        "valid_depth": 0.961,
+        "edge_support": 0.653,
+        "n_points": 953,
+        "area_px": 953,
+        "touches_border": true,
+        "score": 0.479,
+        "yolo": null
+      }
+    ],
+    "table_visible": true,
+    "table": {
+      "point_cam_mm": [
+        686.53,
+        67.79,
+        296.53
+      ],
+      "normal_cam": [
+        -0.9193,
+        0.3924,
+        0.0293
+      ],
+      "rms_mm": 3.36,
+      "share": 0.131,
+      "distance_mm": 595.9,
+      "is_table": true
+    },
+    "image_warnings": [],
+    "valid_share": 0.879,
+    "yolo": {
+      "enabled": true,
+      "available": false,
+      "model": "/app/models/brick_obb.pt",
+      "task": "",
+      "conf": 0.3,
+      "error": "no YOLO model file at /app/models/brick_obb.pt (train one: tools/train_yolo.py)"
+    },
+    "frame": "camera (O3R user frame)",
+    "units": "mm, deg"
+  },
+  "refused": [
+    "no robot flange pose for this capture: enter the pose the robot had (standing still) when the frame was taken"
+  ],
+  "correction": null
+}

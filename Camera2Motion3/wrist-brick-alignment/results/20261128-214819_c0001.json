@@ -1,0 +1,600 @@
+{
+  "app": "wrist-brick-alignment",
+  "version": "0.1.0",
+  "result_type": "LIVE CAMERA result",
+  "source": "live",
+  "source_label": "LIVE CAMERA",
+  "motion_command_sent": false,
+  "capture": {
+    "id": "c0001",
+    "source": "live",
+    "label": "LIVE CAMERA",
+    "captured_at": "2026-11-28T21:48:08.498",
+    "frame_timestamp": "2026-11-28T21:48:08.420",
+    "frame_count": 221,
+    "size": [
+      172,
+      224
+    ],
+    "valid_share": 0.869,
+    "meta": {
+      "camera": "O3R222",
+      "ip": "169.254.139.12",
+      "port": "port4",
+      "extrinsicHeadToUser": {
+        "rotX": -1.501,
+        "rotY": 2.002,
+        "rotZ": -1.648,
+        "transX": 0.31,
+        "transY": 0.22,
+        "transZ": 0.21
+      },
+      "frame_name": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "frame_axes": "X = viewing direction, Y = left, Z = up (ifm convention)"
+    },
+    "flange_posx": null,
+    "pose_source": "",
+    "detected": true,
+    "selected": 0,
+    "has_result": false
+  },
+  "camera_frame": {
+    "name": "O3R user frame (head frame + extrinsicHeadToUser)",
+    "axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+    "xyz_unit_from_camera": "m",
+    "extrinsicHeadToUser": {
+      "rotX": -1.501,
+      "rotY": 2.002,
+      "rotZ": -1.648,
+      "transX": 0.31,
+      "transY": 0.22,
+      "transZ": 0.21
+    }
+  },
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "pose": "posx [x, y, z, A, B, C], ZYZ Euler"
+  },
+  "brick_config": {
+    "length_mm": 200.0,
+    "width_mm": 100.0,
+    "height_mm": 80.0
+  },
+  "selected_index": 0,
+  "selected_candidate": {
+    "index": 0,
+    "status": "uncertain",
+    "warnings": [
+      {
+        "level": "uncertain",
+        "code": "incomplete",
+        "text": "top face is cut off by the image edge: size and centre may be wrong"
+      }
+    ],
+    "outline_px": [
+      [
+        -23.5,
+        78.9
+      ],
+      [
+        21.9,
+        34.5
+      ],
+      [
+        109.9,
+        124.5
+      ],
+      [
+        64.4,
+        168.9
+      ]
+    ],
+    "contour_px": [
+      [
+        20,
+        38
+      ],
+      [
+        4,
+        52
+      ],
+      [
+        2,
+        57
+      ],
+      [
+        2,
+        105
+      ],
+      [
+        68,
+        163
+      ],
+      [
+        71,
+        162
+      ],
+      [
+        106,
+        128
+      ],
+      [
+        108,
+        123
+      ],
+      [
+        87,
+        104
+      ],
+      [
+        84,
+        98
+      ],
+      [
+        81,
+        98
+      ],
+      [
+        79,
+        93
+      ],
+      [
+        76,
+        94
+      ],
+      [
+        77,
+        91
+      ],
+      [
+        25,
+        38
+      ]
+    ],
+    "centre_px": [
+      48,
+      103
+    ],
+    "axis_px": [
+      [
+        48,
+        103
+      ],
+      [
+        75,
+        135
+      ]
+    ],
+    "centre_cam_mm": [
+      572.53,
+      76.63,
+      119.55
+    ],
+    "normal_cam": [
+      -0.9124,
+      0.3266,
+      0.2465
+    ],
+    "long_axis_cam": [
+      -0.1266,
+      -0.7982,
+      0.589
+    ],
+    "cam_T_brick": [
+      [
+        -0.12659,
+        0.38914,
+        -0.91244,
+        572.53111
+      ],
+      [
+        -0.79818,
+        0.50619,
+        0.32662,
+        76.62718
+      ],
+      [
+        0.58897,
+        0.76964,
+        0.24653,
+        119.54854
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "length_mm": 202.1,
+    "width_mm": 106.9,
+    "height_above_table_mm": 86.5,
+    "tilt_deg": 1.69,
+    "plane_rms_mm": 1.45,
+    "valid_depth": 0.963,
+    "edge_support": 0.948,
+    "n_points": 7015,
+    "area_px": 7015,
+    "touches_border": true,
+    "score": 0.653,
+    "yolo": null
+  },
+  "detection": {
+    "candidates": [
+      {
+        "index": 0,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "incomplete",
+            "text": "top face is cut off by the image edge: size and centre may be wrong"
+          }
+        ],
+        "outline_px": [
+          [
+            -23.5,
+            78.9
+          ],
+          [
+            21.9,
+            34.5
+          ],
+          [
+            109.9,
+            124.5
+          ],
+          [
+            64.4,
+            168.9
+          ]
+        ],
+        "contour_px": [
+          [
+            20,
+            38
+          ],
+          [
+            4,
+            52
+          ],
+          [
+            2,
+            57
+          ],
+          [
+            2,
+            105
+          ],
+          [
+            68,
+            163
+          ],
+          [
+            71,
+            162
+          ],
+          [
+            106,
+            128
+          ],
+          [
+            108,
+            123
+          ],
+          [
+            87,
+            104
+          ],
+          [
+            84,
+            98
+          ],
+          [
+            81,
+            98
+          ],
+          [
+            79,
+            93
+          ],
+          [
+            76,
+            94
+          ],
+          [
+            77,
+            91
+          ],
+          [
+            25,
+            38
+          ]
+        ],
+        "centre_px": [
+          48,
+          103
+        ],
+        "axis_px": [
+          [
+            48,
+            103
+          ],
+          [
+            75,
+            135
+          ]
+        ],
+        "centre_cam_mm": [
+          572.53,
+          76.63,
+          119.55
+        ],
+        "normal_cam": [
+          -0.9124,
+          0.3266,
+          0.2465
+        ],
+        "long_axis_cam": [
+          -0.1266,
+          -0.7982,
+          0.589
+        ],
+        "cam_T_brick": [
+          [
+            -0.12659,
+            0.38914,
+            -0.91244,
+            572.53111
+          ],
+          [
+            -0.79818,
+            0.50619,
+            0.32662,
+            76.62718
+          ],
+          [
+            0.58897,
+            0.76964,
+            0.24653,
+            119.54854
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 202.1,
+        "width_mm": 106.9,
+        "height_above_table_mm": 86.5,
+        "tilt_deg": 1.69,
+        "plane_rms_mm": 1.45,
+        "valid_depth": 0.963,
+        "edge_support": 0.948,
+        "n_points": 7015,
+        "area_px": 7015,
+        "touches_border": true,
+        "score": 0.653,
+        "yolo": null
+      },
+      {
+        "index": 1,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "incomplete",
+            "text": "top face is cut off by the image edge: size and centre may be wrong"
+          },
+          {
+            "level": "uncertain",
+            "code": "tilt",
+            "text": "top face tilted 9.7 deg (limit 8)"
+          },
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 123 x 61 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          }
+        ],
+        "outline_px": [
+          [
+            170.2,
+            168.0
+          ],
+          [
+            180.8,
+            115.2
+          ],
+          [
+            204.0,
+            119.8
+          ],
+          [
+            193.5,
+            172.7
+          ]
+        ],
+        "contour_px": [
+          [
+            202,
+            120
+          ],
+          [
+            186,
+            117
+          ],
+          [
+            186,
+            122
+          ],
+          [
+            180,
+            129
+          ],
+          [
+            175,
+            147
+          ],
+          [
+            177,
+            146
+          ],
+          [
+            175,
+            154
+          ],
+          [
+            178,
+            155
+          ],
+          [
+            177,
+            157
+          ],
+          [
+            174,
+            156
+          ],
+          [
+            176,
+            160
+          ],
+          [
+            174,
+            164
+          ],
+          [
+            175,
+            169
+          ],
+          [
+            187,
+            169
+          ],
+          [
+            195,
+            163
+          ],
+          [
+            201,
+            135
+          ],
+          [
+            200,
+            129
+          ],
+          [
+            203,
+            124
+          ]
+        ],
+        "centre_px": [
+          188,
+          144
+        ],
+        "axis_px": [
+          [
+            188,
+            144
+          ],
+          [
+            185,
+            163
+          ]
+        ],
+        "centre_cam_mm": [
+          610.24,
+          -32.92,
+          373.57
+        ],
+        "normal_cam": [
+          -0.9505,
+          0.1384,
+          0.2781
+        ],
+        "long_axis_cam": [
+          -0.15,
+          -0.9885,
+          -0.0206
+        ],
+        "cam_T_brick": [
+          [
+            -0.15,
+            0.27208,
+            -0.95051,
+            610.2444
+          ],
+          [
+            -0.98847,
+            -0.06128,
+            0.13844,
+            -32.91786
+          ],
+          [
+            -0.02058,
+            0.96032,
+            0.27814,
+            373.56772
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 123.0,
+        "width_mm": 60.5,
+        "height_above_table_mm": 78.8,
+        "tilt_deg": 9.74,
+        "plane_rms_mm": 2.0,
+        "valid_depth": 0.959,
+        "edge_support": 0.681,
+        "n_points": 1064,
+        "area_px": 1064,
+        "touches_border": true,
+        "score": 0.483,
+        "yolo": null
+      }
+    ],
+    "table_visible": true,
+    "table": {
+      "point_cam_mm": [
+        680.28,
+        73.71,
+        177.15
+      ],
+      "normal_cam": [
+        -0.9236,
+        0.301,
+        0.2373
+      ],
+      "rms_mm": 3.23,
+      "share": 0.372,
+      "distance_mm": 564.1,
+      "is_table": true
+    },
+    "image_warnings": [],
+    "valid_share": 0.869,
+    "yolo": {
+      "enabled": true,
+      "available": false,
+      "model": "/app/models/brick_obb.pt",
+      "task": "",
+      "conf": 0.3,
+      "error": "no YOLO model file at /app/models/brick_obb.pt (train one: tools/train_yolo.py)"
+    },
+    "frame": "camera (O3R user frame)",
+    "units": "mm, deg"
+  },
+  "refused": [
+    "no wrist-camera calibration loaded (config/calib_wrist.json): cannot convert camera to robot coordinates",
+    "no suction-tool TCP loaded (config/tcp.json)",
+    "no robot flange pose for this capture: enter the pose the robot had (standing still) when the frame was taken"
+  ],
+  "correction": null
+}

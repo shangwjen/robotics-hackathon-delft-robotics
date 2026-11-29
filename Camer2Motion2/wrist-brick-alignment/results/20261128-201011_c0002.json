@@ -1,0 +1,458 @@
+{
+  "app": "wrist-brick-alignment",
+  "version": "0.1.0",
+  "result_type": "LIVE CAMERA result",
+  "source": "live",
+  "source_label": "LIVE CAMERA",
+  "motion_command_sent": false,
+  "capture": {
+    "id": "c0002",
+    "source": "live",
+    "label": "LIVE CAMERA",
+    "captured_at": "2026-11-28T20:08:28.585",
+    "frame_timestamp": "2026-11-28T20:08:28.551",
+    "frame_count": 563,
+    "size": [
+      172,
+      224
+    ],
+    "valid_share": 0.886,
+    "meta": {
+      "camera": "O3R222",
+      "ip": "169.254.139.12",
+      "port": "port4",
+      "extrinsicHeadToUser": {
+        "rotX": -1.501,
+        "rotY": 2.002,
+        "rotZ": -1.648,
+        "transX": 0.31,
+        "transY": 0.22,
+        "transZ": 0.21
+      },
+      "frame_name": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "frame_axes": "X = viewing direction, Y = left, Z = up (ifm convention)"
+    },
+    "flange_posx": null,
+    "pose_source": "",
+    "detected": true,
+    "selected": 0,
+    "has_result": true
+  },
+  "camera_frame": {
+    "name": "O3R user frame (head frame + extrinsicHeadToUser)",
+    "axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+    "xyz_unit_from_camera": "m",
+    "extrinsicHeadToUser": {
+      "rotX": -1.501,
+      "rotY": 2.002,
+      "rotZ": -1.648,
+      "transX": 0.31,
+      "transY": 0.22,
+      "transZ": 0.21
+    }
+  },
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "pose": "posx [x, y, z, A, B, C], ZYZ Euler"
+  },
+  "brick_config": {
+    "length_mm": 200.0,
+    "width_mm": 100.0,
+    "height_mm": 80.0
+  },
+  "selected_index": 0,
+  "selected_candidate": {
+    "index": 0,
+    "status": "uncertain",
+    "warnings": [
+      {
+        "level": "uncertain",
+        "code": "size",
+        "text": "top face 113 x 111 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+      }
+    ],
+    "outline_px": [
+      [
+        63.1,
+        73.8
+      ],
+      [
+        77.2,
+        17.1
+      ],
+      [
+        134.2,
+        31.3
+      ],
+      [
+        120.0,
+        88.0
+      ]
+    ],
+    "contour_px": [
+      [
+        78,
+        21
+      ],
+      [
+        73,
+        34
+      ],
+      [
+        73,
+        43
+      ],
+      [
+        69,
+        50
+      ],
+      [
+        71,
+        53
+      ],
+      [
+        68,
+        60
+      ],
+      [
+        67,
+        73
+      ],
+      [
+        96,
+        82
+      ],
+      [
+        102,
+        81
+      ],
+      [
+        119,
+        85
+      ],
+      [
+        124,
+        72
+      ],
+      [
+        124,
+        63
+      ],
+      [
+        128,
+        56
+      ],
+      [
+        128,
+        46
+      ],
+      [
+        132,
+        33
+      ],
+      [
+        117,
+        27
+      ],
+      [
+        108,
+        27
+      ],
+      [
+        101,
+        23
+      ],
+      [
+        98,
+        25
+      ],
+      [
+        86,
+        21
+      ]
+    ],
+    "centre_px": [
+      99,
+      52
+    ],
+    "axis_px": [
+      [
+        99,
+        52
+      ],
+      [
+        76,
+        53
+      ]
+    ],
+    "centre_cam_mm": [
+      630.01,
+      144.84,
+      197.8
+    ],
+    "normal_cam": [
+      -0.912,
+      0.4093,
+      0.0285
+    ],
+    "long_axis_cam": [
+      -0.0428,
+      -0.0258,
+      -0.9988
+    ],
+    "cam_T_brick": [
+      [
+        -0.04277,
+        -0.40803,
+        -0.91197,
+        630.00814
+      ],
+      [
+        -0.0258,
+        -0.91205,
+        0.40928,
+        144.84028
+      ],
+      [
+        -0.99875,
+        0.04104,
+        0.02848,
+        197.80158
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "length_mm": 113.0,
+    "width_mm": 111.2,
+    "height_above_table_mm": 96.9,
+    "tilt_deg": 1.94,
+    "plane_rms_mm": 1.18,
+    "valid_depth": 0.943,
+    "edge_support": 1.0,
+    "n_points": 3176,
+    "area_px": 3176,
+    "touches_border": false,
+    "score": 0.799,
+    "yolo": null
+  },
+  "detection": {
+    "candidates": [
+      {
+        "index": 0,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 113 x 111 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          }
+        ],
+        "outline_px": [
+          [
+            63.1,
+            73.8
+          ],
+          [
+            77.2,
+            17.1
+          ],
+          [
+            134.2,
+            31.3
+          ],
+          [
+            120.0,
+            88.0
+          ]
+        ],
+        "contour_px": [
+          [
+            78,
+            21
+          ],
+          [
+            73,
+            34
+          ],
+          [
+            73,
+            43
+          ],
+          [
+            69,
+            50
+          ],
+          [
+            71,
+            53
+          ],
+          [
+            68,
+            60
+          ],
+          [
+            67,
+            73
+          ],
+          [
+            96,
+            82
+          ],
+          [
+            102,
+            81
+          ],
+          [
+            119,
+            85
+          ],
+          [
+            124,
+            72
+          ],
+          [
+            124,
+            63
+          ],
+          [
+            128,
+            56
+          ],
+          [
+            128,
+            46
+          ],
+          [
+            132,
+            33
+          ],
+          [
+            117,
+            27
+          ],
+          [
+            108,
+            27
+          ],
+          [
+            101,
+            23
+          ],
+          [
+            98,
+            25
+          ],
+          [
+            86,
+            21
+          ]
+        ],
+        "centre_px": [
+          99,
+          52
+        ],
+        "axis_px": [
+          [
+            99,
+            52
+          ],
+          [
+            76,
+            53
+          ]
+        ],
+        "centre_cam_mm": [
+          630.01,
+          144.84,
+          197.8
+        ],
+        "normal_cam": [
+          -0.912,
+          0.4093,
+          0.0285
+        ],
+        "long_axis_cam": [
+          -0.0428,
+          -0.0258,
+          -0.9988
+        ],
+        "cam_T_brick": [
+          [
+            -0.04277,
+            -0.40803,
+            -0.91197,
+            630.00814
+          ],
+          [
+            -0.0258,
+            -0.91205,
+            0.40928,
+            144.84028
+          ],
+          [
+            -0.99875,
+            0.04104,
+            0.02848,
+            197.80158
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 113.0,
+        "width_mm": 111.2,
+        "height_above_table_mm": 96.9,
+        "tilt_deg": 1.94,
+        "plane_rms_mm": 1.18,
+        "valid_depth": 0.943,
+        "edge_support": 1.0,
+        "n_points": 3176,
+        "area_px": 3176,
+        "touches_border": false,
+        "score": 0.799,
+        "yolo": null
+      }
+    ],
+    "table_visible": true,
+    "table": {
+      "point_cam_mm": [
+        697.93,
+        54.15,
+        262.65
+      ],
+      "normal_cam": [
+        -0.9005,
+        0.4318,
+        0.051
+      ],
+      "rms_mm": 2.81,
+      "share": 0.144,
+      "distance_mm": 591.7,
+      "is_table": true
+    },
+    "image_warnings": [],
+    "valid_share": 0.886,
+    "yolo": {
+      "enabled": true,
+      "available": false,
+      "model": "/app/models/brick_obb.pt",
+      "task": "",
+      "conf": 0.3,
+      "error": "no YOLO model file at /app/models/brick_obb.pt (train one: tools/train_yolo.py)"
+    },
+    "frame": "camera (O3R user frame)",
+    "units": "mm, deg"
+  },
+  "refused": [
+    "This capture came from a different VPU or port than the configured wrist camera (169.254.139.12 port2). Use the calibrated wrist head for a correction."
+  ],
+  "correction": null
+}

@@ -1,0 +1,956 @@
+{
+  "app": "wrist-brick-alignment",
+  "version": "0.1.0",
+  "result_type": "LIVE CAMERA result",
+  "source": "live",
+  "source_label": "LIVE CAMERA",
+  "motion_command_sent": false,
+  "capture": {
+    "id": "c0003",
+    "source": "live",
+    "label": "LIVE CAMERA",
+    "captured_at": "2026-11-28T22:04:03.658",
+    "frame_timestamp": "2026-11-28T22:04:03.619",
+    "frame_count": 20,
+    "size": [
+      172,
+      224
+    ],
+    "valid_share": 0.879,
+    "meta": {
+      "camera": "O3R222",
+      "ip": "169.254.139.12",
+      "port": "port4",
+      "extrinsicHeadToUser": {
+        "rotX": -1.501,
+        "rotY": 2.002,
+        "rotZ": -1.648,
+        "transX": 0.31,
+        "transY": 0.22,
+        "transZ": 0.21
+      },
+      "frame_name": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "frame_axes": "X = viewing direction, Y = left, Z = up (ifm convention)"
+    },
+    "flange_posx": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "pose_source": "manual test input",
+    "detected": true,
+    "selected": 0,
+    "has_result": false
+  },
+  "camera_frame": {
+    "name": "O3R user frame (head frame + extrinsicHeadToUser)",
+    "axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+    "xyz_unit_from_camera": "m",
+    "extrinsicHeadToUser": {
+      "rotX": -1.501,
+      "rotY": 2.002,
+      "rotZ": -1.648,
+      "transX": 0.31,
+      "transY": 0.22,
+      "transZ": 0.21
+    }
+  },
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "pose": "posx [x, y, z, A, B, C], ZYZ Euler"
+  },
+  "brick_config": {
+    "length_mm": 200.0,
+    "width_mm": 100.0,
+    "height_mm": 80.0
+  },
+  "selected_index": 0,
+  "selected_candidate": {
+    "index": 0,
+    "status": "ok",
+    "warnings": [],
+    "outline_px": [
+      [
+        20.8,
+        102.2
+      ],
+      [
+        28.5,
+        41.3
+      ],
+      [
+        148.5,
+        56.3
+      ],
+      [
+        140.8,
+        117.2
+      ]
+    ],
+    "contour_px": [
+      [
+        29,
+        43
+      ],
+      [
+        22,
+        93
+      ],
+      [
+        23,
+        102
+      ],
+      [
+        139,
+        115
+      ],
+      [
+        147,
+        63
+      ],
+      [
+        78,
+        50
+      ],
+      [
+        72,
+        51
+      ],
+      [
+        40,
+        43
+      ]
+    ],
+    "centre_px": [
+      88,
+      81
+    ],
+    "axis_px": [
+      [
+        88,
+        81
+      ],
+      [
+        128,
+        87
+      ]
+    ],
+    "centre_cam_mm": [
+      597.79,
+      104.1,
+      182.13
+    ],
+    "normal_cam": [
+      -0.9231,
+      0.3136,
+      0.2225
+    ],
+    "long_axis_cam": [
+      0.1632,
+      -0.2044,
+      0.9652
+    ],
+    "cam_T_brick": [
+      [
+        0.1632,
+        0.34819,
+        -0.92311,
+        597.79427
+      ],
+      [
+        -0.20444,
+        0.92728,
+        0.31361,
+        104.09762
+      ],
+      [
+        0.96518,
+        0.13754,
+        0.22252,
+        182.13211
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "length_mm": 200.8,
+    "width_mm": 100.3,
+    "height_above_table_mm": 84.8,
+    "tilt_deg": 7.89,
+    "plane_rms_mm": 1.74,
+    "valid_depth": 0.962,
+    "edge_support": 0.966,
+    "n_points": 6903,
+    "area_px": 6903,
+    "touches_border": false,
+    "score": 0.906,
+    "yolo": null
+  },
+  "detection": {
+    "candidates": [
+      {
+        "index": 0,
+        "status": "ok",
+        "warnings": [],
+        "outline_px": [
+          [
+            20.8,
+            102.2
+          ],
+          [
+            28.5,
+            41.3
+          ],
+          [
+            148.5,
+            56.3
+          ],
+          [
+            140.8,
+            117.2
+          ]
+        ],
+        "contour_px": [
+          [
+            29,
+            43
+          ],
+          [
+            22,
+            93
+          ],
+          [
+            23,
+            102
+          ],
+          [
+            139,
+            115
+          ],
+          [
+            147,
+            63
+          ],
+          [
+            78,
+            50
+          ],
+          [
+            72,
+            51
+          ],
+          [
+            40,
+            43
+          ]
+        ],
+        "centre_px": [
+          88,
+          81
+        ],
+        "axis_px": [
+          [
+            88,
+            81
+          ],
+          [
+            128,
+            87
+          ]
+        ],
+        "centre_cam_mm": [
+          597.79,
+          104.1,
+          182.13
+        ],
+        "normal_cam": [
+          -0.9231,
+          0.3136,
+          0.2225
+        ],
+        "long_axis_cam": [
+          0.1632,
+          -0.2044,
+          0.9652
+        ],
+        "cam_T_brick": [
+          [
+            0.1632,
+            0.34819,
+            -0.92311,
+            597.79427
+          ],
+          [
+            -0.20444,
+            0.92728,
+            0.31361,
+            104.09762
+          ],
+          [
+            0.96518,
+            0.13754,
+            0.22252,
+            182.13211
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 200.8,
+        "width_mm": 100.3,
+        "height_above_table_mm": 84.8,
+        "tilt_deg": 7.89,
+        "plane_rms_mm": 1.74,
+        "valid_depth": 0.962,
+        "edge_support": 0.966,
+        "n_points": 6903,
+        "area_px": 6903,
+        "touches_border": false,
+        "score": 0.906,
+        "yolo": null
+      },
+      {
+        "index": 1,
+        "status": "uncertain",
+        "warnings": [
+          {
+            "level": "uncertain",
+            "code": "size",
+            "text": "top face 59 x 41 mm vs brick 200 x 100 mm: smaller than a brick: partly hidden, cut off, or not a brick"
+          },
+          {
+            "level": "uncertain",
+            "code": "height",
+            "text": "top face 46 mm above the table, a brick is 80 mm (stacked, tilted, or not a brick)"
+          }
+        ],
+        "outline_px": [
+          [
+            199.0,
+            100.0
+          ],
+          [
+            214.0,
+            100.0
+          ],
+          [
+            214.0,
+            126.0
+          ],
+          [
+            199.0,
+            126.0
+          ]
+        ],
+        "contour_px": [
+          [
+            214,
+            100
+          ],
+          [
+            207,
+            100
+          ],
+          [
+            204,
+            105
+          ],
+          [
+            202,
+            103
+          ],
+          [
+            199,
+            104
+          ],
+          [
+            200,
+            126
+          ],
+          [
+            212,
+            125
+          ]
+        ],
+        "centre_px": [
+          206,
+          113
+        ],
+        "axis_px": [
+          [
+            206,
+            113
+          ],
+          [
+            204,
+            124
+          ]
+        ],
+        "centre_cam_mm": [
+          632.44,
+          28.28,
+          404.05
+        ],
+        "normal_cam": [
+          -0.8771,
+          0.4427,
+          0.1862
+        ],
+        "long_axis_cam": [
+          -0.4739,
+          -0.8607,
+          -0.1861
+        ],
+        "cam_T_brick": [
+          [
+            -0.4739,
+            0.07787,
+            -0.87713,
+            632.4447
+          ],
+          [
+            -0.86069,
+            -0.25147,
+            0.44269,
+            28.28289
+          ],
+          [
+            -0.1861,
+            0.96473,
+            0.1862,
+            404.04665
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 59.5,
+        "width_mm": 40.7,
+        "height_above_table_mm": 45.5,
+        "tilt_deg": 7.88,
+        "plane_rms_mm": 2.21,
+        "valid_depth": 0.938,
+        "edge_support": 0.398,
+        "n_points": 354,
+        "area_px": 354,
+        "touches_border": false,
+        "score": 0.564,
+        "yolo": null
+      }
+    ],
+    "table_visible": true,
+    "table": {
+      "point_cam_mm": [
+        682.29,
+        71.08,
+        245.24
+      ],
+      "normal_cam": [
+        -0.9294,
+        0.3573,
+        0.0921
+      ],
+      "rms_mm": 3.52,
+      "share": 0.123,
+      "distance_mm": 586.1,
+      "is_table": true
+    },
+    "image_warnings": [],
+    "valid_share": 0.879,
+    "yolo": {
+      "enabled": true,
+      "available": false,
+      "model": "/app/models/brick_obb.pt",
+      "task": "",
+      "conf": 0.3,
+      "error": "no YOLO model file at /app/models/brick_obb.pt (train one: tools/train_yolo.py)"
+    },
+    "frame": "camera (O3R user frame)",
+    "units": "mm, deg"
+  },
+  "refused": null,
+  "correction": {
+    "suitable": false,
+    "stages": [
+      {
+        "stage": "1_rotate",
+        "what": "rotate about the tool axis only (TCP stays where it is)",
+        "ok_to_review": false,
+        "limits": [
+          "rotation 78 deg is above the stage limit 45 deg"
+        ],
+        "delta": {
+          "translation_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "xy_mm": 0.0,
+          "rotation_about_tool_z_deg": -78.04,
+          "total_rotation_deg": 78.04
+        },
+        "tcp_posx": [
+          62.7,
+          -8.3,
+          56.1,
+          0.0,
+          90.0,
+          101.96
+        ],
+        "flange_posx": [
+          0.0,
+          -61.46,
+          36.35,
+          90.0,
+          78.04,
+          -90.0
+        ],
+        "moveit_flange": {
+          "link": "link_6",
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.0,
+              "y": -0.06146,
+              "z": 0.03635
+            },
+            "orientation": {
+              "x": -0.629594,
+              "y": 0.0,
+              "z": -0.0,
+              "w": 0.776924
+            }
+          }
+        },
+        "moveit_tcp": {
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.0627,
+              "y": -0.0083,
+              "z": 0.0561
+            },
+            "orientation": {
+              "x": 0.549368,
+              "y": 0.44519,
+              "z": 0.549368,
+              "w": 0.44519
+            }
+          }
+        }
+      },
+      {
+        "stage": "2_rotate_xy",
+        "what": "same rotation, then move the TCP in base X/Y over the brick (height unchanged)",
+        "ok_to_review": false,
+        "limits": [
+          "XY move 562 mm is above the stage limit 60 mm"
+        ],
+        "delta": {
+          "translation_mm": [
+            546.79,
+            -131.43,
+            0.0
+          ],
+          "xy_mm": 562.37,
+          "rotation_about_tool_z_deg": -78.04,
+          "total_rotation_deg": 78.04
+        },
+        "tcp_posx": [
+          609.49,
+          -139.73,
+          56.1,
+          0.0,
+          90.0,
+          101.96
+        ],
+        "flange_posx": [
+          546.79,
+          -192.89,
+          36.35,
+          90.0,
+          78.04,
+          -90.0
+        ],
+        "moveit_flange": {
+          "link": "link_6",
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.54679,
+              "y": -0.19289,
+              "z": 0.03635
+            },
+            "orientation": {
+              "x": -0.629594,
+              "y": 0.0,
+              "z": -0.0,
+              "w": 0.776924
+            }
+          }
+        },
+        "moveit_tcp": {
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.60949,
+              "y": -0.13973,
+              "z": 0.0561
+            },
+            "orientation": {
+              "x": 0.549368,
+              "y": 0.44519,
+              "z": 0.549368,
+              "w": 0.44519
+            }
+          }
+        }
+      }
+    ],
+    "flags": [
+      "the wrist calibration is a rough ESTIMATE (scan/photos), not measured on the robot",
+      "the suction-tool TCP is a rough ESTIMATE (scan/photos), not taught on the robot",
+      "calibration has no residual: its accuracy is unknown",
+      "sideways offset 450 mm is more than a fine alignment (60 mm): check the pose / calibration, or re-centre over the brick first",
+      "rotation 82 deg is above 30 deg",
+      "brick top face is 71.7 deg from level in the robot base frame (tilted brick, or calibration / pose wrong)"
+    ],
+    "motion_command_sent": false,
+    "frames": {
+      "camera": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "camera_axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+      "base": "robot base frame (Doosan), mm / deg, posx = [x, y, z, A, B, C] ZYZ Euler",
+      "tool": "suction-tool TCP frame: z out of the cups toward the brick, x along the cup line"
+    },
+    "units": {
+      "length": "mm",
+      "angle": "deg"
+    },
+    "inputs": {
+      "flange_posx_at_capture": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pose_source": "manual test input",
+      "calibration": {
+        "file": "/app/config/calib_wrist.json",
+        "mount": "eye_in_hand",
+        "method": "scan-estimate",
+        "residual_mm": null,
+        "n_samples": 0,
+        "created": "",
+        "note": "ROUGH ESTIMATE from the iPhone scan (Scaniverse 2026-11-28 21:32) cross-checked with photo IMG_6221 (cup positions agree to <1 mm after scaling). Camera = receiver lens of the O3R222, ~5 mm accuracy in position. ASSUMED: (1) cups and camera look along flange +X (rotation about the flange axis is not visible in a scan - check with one pendant reading); (2) camera 'up' (O3R Z) toward the cable end of the head; (3) flange face 60 +/- 15 mm before the cup group. Replace with calibrate_wrist.py output.",
+        "camera_frame": "O3R user frame (extrinsicHeadToUser = all zeros), X viewing direction, Y left, Z up",
+        "example": false,
+        "estimate": true,
+        "posx": [
+          11.7,
+          42.4,
+          176.7,
+          -90.0,
+          90.0,
+          90.0
+        ]
+      },
+      "tcp": {
+        "file": "/app/config/tcp.json",
+        "note": "ROUGH ESTIMATE from the iPhone scan + photo IMG_6221: TCP = centroid of the three cup faces (uncompressed), tool z out of the cups, tool x along the bracket (flange axis). Cups ~33 mm diameter, ~25 mm tall. ASSUMED: cups look along flange +X; flange face 60 +/- 15 mm before the cup group. Replace with teach_tcp.py output.",
+        "example": false,
+        "estimate": true,
+        "posx": [
+          62.7,
+          -8.3,
+          56.1,
+          0.0,
+          90.0,
+          -180.0
+        ]
+      },
+      "standoff_mm": 0.0
+    },
+    "brick_base": {
+      "posx": [
+        609.49,
+        -139.73,
+        280.8,
+        -166.45,
+        71.72,
+        77.57
+      ],
+      "position_mm": [
+        609.49,
+        -139.73,
+        280.8
+      ],
+      "z_axis": [
+        -0.9231,
+        -0.2225,
+        0.3136
+      ],
+      "x_axis": [
+        0.1632,
+        -0.9652,
+        -0.2044
+      ],
+      "yaw_deg_mod180": -80.4,
+      "tilt_from_level_deg": 71.72
+    },
+    "camera_base": {
+      "posx": [
+        11.7,
+        42.4,
+        176.7,
+        -90.0,
+        90.0,
+        90.0
+      ],
+      "position_mm": [
+        11.7,
+        42.4,
+        176.7
+      ],
+      "z_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "x_axis": [
+        1.0,
+        0.0,
+        -0.0
+      ]
+    },
+    "tcp_current": {
+      "posx": [
+        62.7,
+        -8.3,
+        56.1,
+        0.0,
+        90.0,
+        -180.0
+      ],
+      "position_mm": [
+        62.7,
+        -8.3,
+        56.1
+      ],
+      "z_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "x_axis": [
+        -0.0,
+        -0.0,
+        1.0
+      ]
+    },
+    "tcp_target": {
+      "posx": [
+        609.49,
+        -139.73,
+        280.8,
+        13.55,
+        108.28,
+        102.43
+      ],
+      "position_mm": [
+        609.49,
+        -139.73,
+        280.8
+      ],
+      "z_axis": [
+        0.9231,
+        0.2225,
+        -0.3136
+      ],
+      "x_axis": [
+        -0.1632,
+        0.9652,
+        0.2044
+      ]
+    },
+    "flange_target": {
+      "posx": [
+        557.88,
+        -206.69,
+        281.3,
+        99.6,
+        78.2,
+        -71.31
+      ],
+      "position_mm": [
+        557.88,
+        -206.69,
+        281.3
+      ],
+      "z_axis": [
+        -0.1632,
+        0.9652,
+        0.2044
+      ],
+      "x_axis": [
+        0.9231,
+        0.2225,
+        -0.3136
+      ]
+    },
+    "delta_base": {
+      "translation_mm": [
+        546.79,
+        -131.43,
+        224.7
+      ],
+      "distance_mm": 605.6,
+      "sideways_mm": [
+        172.9,
+        -221.56,
+        351.72
+      ],
+      "sideways_distance_mm": 450.21,
+      "approach_along_normal_mm": 405.04,
+      "rotation_vector_deg": [
+        -78.647,
+        6.251,
+        23.717
+      ],
+      "rotation_deg": 82.383,
+      "note": "translate the TCP by translation_mm, rotate about the TCP point by rotation_vector_deg (base axes)"
+    },
+    "delta_tool": {
+      "translation_mm": [
+        224.7,
+        131.43,
+        546.79
+      ],
+      "rotation_vector_deg": [
+        23.717,
+        -6.251,
+        -78.647
+      ],
+      "rpy_deg": [
+        20.666,
+        9.393,
+        -78.04
+      ],
+      "yaw_about_tool_z_deg": -78.04,
+      "tilt_change_deg": 22.615,
+      "note": "the same correction in the current TCP frame (relative move in tool coordinates)"
+    },
+    "computed_at": "2026-11-28 22:04:28",
+    "overlay_px": {
+      "now": {
+        "px": [
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            8.29,
+            202.39
+          ],
+          [
+            -1.04,
+            202.47
+          ],
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            -7.55,
+            201.97
+          ]
+        ],
+        "in_view": false
+      },
+      "1_rotate": {
+        "px": [
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            27.45,
+            200.42
+          ],
+          [
+            37.29,
+            198.85
+          ],
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            -7.55,
+            201.97
+          ],
+          [
+            -7.55,
+            201.97
+          ]
+        ],
+        "in_view": false
+      },
+      "2_rotate_xy": {
+        "px": [
+          [
+            49.95,
+            195.7
+          ],
+          [
+            147.96,
+            191.07
+          ],
+          [
+            166.23,
+            154.36
+          ],
+          [
+            67.14,
+            136.95
+          ],
+          [
+            115.3,
+            166.22
+          ],
+          [
+            51.24,
+            157.64
+          ]
+        ],
+        "in_view": false
+      }
+    }
+  }
+}

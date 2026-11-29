@@ -1,0 +1,799 @@
+{
+  "app": "wrist-brick-alignment",
+  "version": "0.1.0",
+  "result_type": "SIMULATED result",
+  "source": "simulated",
+  "source_label": "SIMULATED",
+  "motion_command_sent": false,
+  "capture": {
+    "id": "c0002",
+    "source": "simulated",
+    "label": "SIMULATED",
+    "captured_at": "2026-11-28T22:03:52.159",
+    "frame_timestamp": "2026-11-28T22:03:52.132",
+    "frame_count": 10,
+    "size": [
+      172,
+      224
+    ],
+    "valid_share": 0.996,
+    "meta": {
+      "camera": "simulated O3R222",
+      "sim_flange_posx": [
+        550.0,
+        -350.0,
+        830.0,
+        0.0,
+        180.0,
+        0.0
+      ],
+      "sim_T_flange_cam_posx": [
+        0.0,
+        -75.0,
+        60.0,
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "sim_truth_top_centres_base_mm": [
+        [
+          560.0,
+          -338.0,
+          380.0
+        ]
+      ],
+      "sim_truth_yaw_deg": [
+        12.0
+      ]
+    },
+    "flange_posx": [
+      550.0,
+      -350.0,
+      830.0,
+      0.0,
+      180.0,
+      0.0
+    ],
+    "pose_source": "simulated robot pose",
+    "detected": true,
+    "selected": 0,
+    "has_result": false
+  },
+  "camera_frame": {
+    "name": "O3R user frame (head frame + extrinsicHeadToUser)",
+    "axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+    "xyz_unit_from_camera": "m",
+    "extrinsicHeadToUser": null
+  },
+  "units": {
+    "length": "mm",
+    "angle": "deg",
+    "pose": "posx [x, y, z, A, B, C], ZYZ Euler"
+  },
+  "brick_config": {
+    "length_mm": 200.0,
+    "width_mm": 100.0,
+    "height_mm": 80.0
+  },
+  "selected_index": 0,
+  "selected_candidate": {
+    "index": 0,
+    "status": "ok",
+    "warnings": [],
+    "outline_px": [
+      [
+        64.3,
+        54.5
+      ],
+      [
+        93.9,
+        48.6
+      ],
+      [
+        106.3,
+        110.3
+      ],
+      [
+        76.7,
+        116.3
+      ]
+    ],
+    "contour_px": [
+      [
+        93,
+        49
+      ],
+      [
+        66,
+        55
+      ],
+      [
+        77,
+        116
+      ],
+      [
+        106,
+        110
+      ]
+    ],
+    "centre_px": [
+      85,
+      82
+    ],
+    "axis_px": [
+      [
+        85,
+        82
+      ],
+      [
+        89,
+        105
+      ]
+    ],
+    "centre_cam_mm": [
+      389.97,
+      86.8,
+      9.92
+    ],
+    "normal_cam": [
+      -1.0,
+      0.0017,
+      -0.0003
+    ],
+    "long_axis_cam": [
+      -0.0001,
+      -0.2059,
+      -0.9786
+    ],
+    "cam_T_brick": [
+      [
+        -9e-05,
+        -0.00175,
+        -1.0,
+        389.97274
+      ],
+      [
+        -0.20591,
+        -0.97857,
+        0.00173,
+        86.79877
+      ],
+      [
+        -0.97857,
+        0.20591,
+        -0.00028,
+        9.91992
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "length_mm": 201.0,
+    "width_mm": 102.9,
+    "height_above_table_mm": 80.0,
+    "tilt_deg": 0.1,
+    "plane_rms_mm": 1.52,
+    "valid_depth": 0.986,
+    "edge_support": 1.0,
+    "n_points": 1859,
+    "area_px": 1859,
+    "touches_border": false,
+    "score": 0.952,
+    "yolo": null
+  },
+  "detection": {
+    "candidates": [
+      {
+        "index": 0,
+        "status": "ok",
+        "warnings": [],
+        "outline_px": [
+          [
+            64.3,
+            54.5
+          ],
+          [
+            93.9,
+            48.6
+          ],
+          [
+            106.3,
+            110.3
+          ],
+          [
+            76.7,
+            116.3
+          ]
+        ],
+        "contour_px": [
+          [
+            93,
+            49
+          ],
+          [
+            66,
+            55
+          ],
+          [
+            77,
+            116
+          ],
+          [
+            106,
+            110
+          ]
+        ],
+        "centre_px": [
+          85,
+          82
+        ],
+        "axis_px": [
+          [
+            85,
+            82
+          ],
+          [
+            89,
+            105
+          ]
+        ],
+        "centre_cam_mm": [
+          389.97,
+          86.8,
+          9.92
+        ],
+        "normal_cam": [
+          -1.0,
+          0.0017,
+          -0.0003
+        ],
+        "long_axis_cam": [
+          -0.0001,
+          -0.2059,
+          -0.9786
+        ],
+        "cam_T_brick": [
+          [
+            -9e-05,
+            -0.00175,
+            -1.0,
+            389.97274
+          ],
+          [
+            -0.20591,
+            -0.97857,
+            0.00173,
+            86.79877
+          ],
+          [
+            -0.97857,
+            0.20591,
+            -0.00028,
+            9.91992
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "length_mm": 201.0,
+        "width_mm": 102.9,
+        "height_above_table_mm": 80.0,
+        "tilt_deg": 0.1,
+        "plane_rms_mm": 1.52,
+        "valid_depth": 0.986,
+        "edge_support": 1.0,
+        "n_points": 1859,
+        "area_px": 1859,
+        "touches_border": false,
+        "score": 0.952,
+        "yolo": null
+      }
+    ],
+    "table_visible": true,
+    "table": {
+      "point_cam_mm": [
+        469.98,
+        -1.08,
+        -2.3
+      ],
+      "normal_cam": [
+        -1.0,
+        -0.0,
+        -0.0001
+      ],
+      "rms_mm": 1.47,
+      "share": 0.952,
+      "distance_mm": 470.0,
+      "is_table": true
+    },
+    "image_warnings": [],
+    "valid_share": 0.996,
+    "yolo": {
+      "enabled": true,
+      "available": false,
+      "model": "/app/models/brick_obb.pt",
+      "task": "",
+      "conf": 0.3,
+      "error": "no YOLO model file at /app/models/brick_obb.pt (train one: tools/train_yolo.py)"
+    },
+    "frame": "camera (O3R user frame)",
+    "units": "mm, deg"
+  },
+  "refused": null,
+  "correction": {
+    "suitable": false,
+    "stages": [
+      {
+        "stage": "1_rotate",
+        "what": "rotate about the tool axis only (TCP stays where it is)",
+        "ok_to_review": false,
+        "limits": [],
+        "delta": {
+          "translation_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "xy_mm": 0.0,
+          "rotation_about_tool_z_deg": -11.88,
+          "total_rotation_deg": 11.88
+        },
+        "tcp_posx": [
+          550.0,
+          -350.0,
+          680.0,
+          11.88,
+          180.0,
+          0.0
+        ],
+        "flange_posx": [
+          550.0,
+          -350.0,
+          830.0,
+          11.88,
+          180.0,
+          0.0
+        ],
+        "moveit_flange": {
+          "link": "link_6",
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.55,
+              "y": -0.35,
+              "z": 0.83
+            },
+            "orientation": {
+              "x": -0.10351,
+              "y": 0.994628,
+              "z": -0.0,
+              "w": 0.0
+            }
+          }
+        },
+        "moveit_tcp": {
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.55,
+              "y": -0.35,
+              "z": 0.68
+            },
+            "orientation": {
+              "x": -0.10351,
+              "y": 0.994628,
+              "z": -0.0,
+              "w": 0.0
+            }
+          }
+        }
+      },
+      {
+        "stage": "2_rotate_xy",
+        "what": "same rotation, then move the TCP in base X/Y over the brick (height unchanged)",
+        "ok_to_review": false,
+        "limits": [],
+        "delta": {
+          "translation_mm": [
+            9.92,
+            11.8,
+            0.0
+          ],
+          "xy_mm": 15.41,
+          "rotation_about_tool_z_deg": -11.88,
+          "total_rotation_deg": 11.88
+        },
+        "tcp_posx": [
+          559.92,
+          -338.2,
+          680.0,
+          11.88,
+          180.0,
+          0.0
+        ],
+        "flange_posx": [
+          559.92,
+          -338.2,
+          830.0,
+          11.88,
+          180.0,
+          0.0
+        ],
+        "moveit_flange": {
+          "link": "link_6",
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.55992,
+              "y": -0.3382,
+              "z": 0.83
+            },
+            "orientation": {
+              "x": -0.10351,
+              "y": 0.994628,
+              "z": -0.0,
+              "w": 0.0
+            }
+          }
+        },
+        "moveit_tcp": {
+          "header": {
+            "frame_id": "base_link"
+          },
+          "pose": {
+            "position": {
+              "x": 0.55992,
+              "y": -0.3382,
+              "z": 0.68
+            },
+            "orientation": {
+              "x": -0.10351,
+              "y": 0.994628,
+              "z": -0.0,
+              "w": 0.0
+            }
+          }
+        }
+      }
+    ],
+    "flags": [
+      "the wrist calibration is the EXAMPLE file, not a measured calibration",
+      "the suction-tool TCP is the EXAMPLE file, not a taught TCP"
+    ],
+    "motion_command_sent": false,
+    "frames": {
+      "camera": "O3R user frame (head frame + extrinsicHeadToUser)",
+      "camera_axes": "X = viewing direction, Y = left, Z = up (ifm convention)",
+      "base": "robot base frame (Doosan), mm / deg, posx = [x, y, z, A, B, C] ZYZ Euler",
+      "tool": "suction-tool TCP frame: z out of the cups toward the brick, x along the cup line"
+    },
+    "units": {
+      "length": "mm",
+      "angle": "deg"
+    },
+    "inputs": {
+      "flange_posx_at_capture": [
+        550.0,
+        -350.0,
+        830.0,
+        0.0,
+        180.0,
+        0.0
+      ],
+      "pose_source": "simulated robot pose",
+      "calibration": {
+        "file": "(simulator)",
+        "mount": "eye_in_hand",
+        "method": "simulator mounting",
+        "residual_mm": 0.0,
+        "example": true,
+        "posx": [
+          0.0,
+          -75.0,
+          60.0,
+          0.0,
+          -90.0,
+          0.0
+        ],
+        "note": "simulated frames only"
+      },
+      "tcp": {
+        "file": "(simulator)",
+        "example": true,
+        "posx": [
+          0,
+          0,
+          150.0,
+          0,
+          0,
+          0
+        ],
+        "note": "simulated frames only"
+      },
+      "standoff_mm": 0.0
+    },
+    "brick_base": {
+      "posx": [
+        559.92,
+        -338.2,
+        380.03,
+        99.04,
+        0.1,
+        92.84
+      ],
+      "position_mm": [
+        559.92,
+        -338.2,
+        380.03
+      ],
+      "z_axis": [
+        -0.0003,
+        0.0017,
+        1.0
+      ],
+      "x_axis": [
+        -0.9786,
+        -0.2059,
+        0.0001
+      ],
+      "yaw_deg_mod180": 11.88,
+      "tilt_from_level_deg": 0.1
+    },
+    "camera_base": {
+      "posx": [
+        550.0,
+        -425.0,
+        770.0,
+        0.0,
+        90.0,
+        0.0
+      ],
+      "position_mm": [
+        550.0,
+        -425.0,
+        770.0
+      ],
+      "z_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "x_axis": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    "tcp_current": {
+      "posx": [
+        550.0,
+        -350.0,
+        680.0,
+        0.0,
+        180.0,
+        0.0
+      ],
+      "position_mm": [
+        550.0,
+        -350.0,
+        680.0
+      ],
+      "z_axis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "x_axis": [
+        -1.0,
+        0.0,
+        -0.0
+      ]
+    },
+    "tcp_target": {
+      "posx": [
+        559.92,
+        -338.2,
+        380.03,
+        -80.96,
+        179.9,
+        -92.84
+      ],
+      "position_mm": [
+        559.92,
+        -338.2,
+        380.03
+      ],
+      "z_axis": [
+        0.0003,
+        -0.0017,
+        -1.0
+      ],
+      "x_axis": [
+        -0.9786,
+        -0.2059,
+        0.0001
+      ]
+    },
+    "flange_target": {
+      "posx": [
+        559.88,
+        -337.94,
+        530.03,
+        -80.96,
+        179.9,
+        -92.84
+      ],
+      "position_mm": [
+        559.88,
+        -337.94,
+        530.03
+      ],
+      "z_axis": [
+        0.0003,
+        -0.0017,
+        -1.0
+      ],
+      "x_axis": [
+        -0.9786,
+        -0.2059,
+        0.0001
+      ]
+    },
+    "delta_base": {
+      "translation_mm": [
+        9.92,
+        11.8,
+        -299.97
+      ],
+      "distance_mm": 300.37,
+      "sideways_mm": [
+        9.84,
+        12.32,
+        -0.02
+      ],
+      "sideways_distance_mm": 15.76,
+      "approach_along_normal_mm": 299.95,
+      "rotation_vector_deg": [
+        -0.101,
+        -0.005,
+        11.883
+      ],
+      "rotation_deg": 11.883,
+      "note": "translate the TCP by translation_mm, rotate about the TCP point by rotation_vector_deg (base axes)"
+    },
+    "delta_tool": {
+      "translation_mm": [
+        -9.92,
+        11.8,
+        299.97
+      ],
+      "rotation_vector_deg": [
+        0.101,
+        -0.005,
+        -11.883
+      ],
+      "rpy_deg": [
+        0.1,
+        0.005,
+        -11.883
+      ],
+      "yaw_about_tool_z_deg": -11.883,
+      "tilt_change_deg": 0.1,
+      "note": "the same correction in the current TCP frame (relative move in tool coordinates)"
+    },
+    "computed_at": "2026-11-28 22:03:54",
+    "overlay_px": {
+      "now": {
+        "px": [
+          [
+            104.2,
+            116.81
+          ],
+          [
+            104.2,
+            54.13
+          ],
+          [
+            75.0,
+            54.15
+          ],
+          [
+            75.0,
+            116.8
+          ],
+          [
+            89.41,
+            85.48
+          ],
+          [
+            89.41,
+            124.29
+          ]
+        ],
+        "in_view": true
+      },
+      "1_rotate": {
+        "px": [
+          [
+            110.01,
+            113.02
+          ],
+          [
+            97.76,
+            51.67
+          ],
+          [
+            69.53,
+            57.94
+          ],
+          [
+            81.18,
+            119.27
+          ],
+          [
+            89.41,
+            85.48
+          ],
+          [
+            96.99,
+            123.5
+          ]
+        ],
+        "in_view": true
+      },
+      "2_rotate_xy": {
+        "px": [
+          [
+            106.49,
+            109.96
+          ],
+          [
+            94.27,
+            48.71
+          ],
+          [
+            66.27,
+            54.91
+          ],
+          [
+            77.8,
+            116.26
+          ],
+          [
+            85.97,
+            82.32
+          ],
+          [
+            93.5,
+            120.55
+          ]
+        ],
+        "in_view": true
+      }
+    }
+  },
+  "sim_truth": {
+    "top_centres_base_mm": [
+      [
+        560.0,
+        -338.0,
+        380.0
+      ]
+    ],
+    "yaw_deg": [
+      12.0
+    ]
+  }
+}
