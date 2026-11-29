@@ -60,6 +60,41 @@ def load_plan(settings):
     return crop_plan(Layout(), settings["crop_origin_cell"], settings["crop_cells"])
 
 
+def placement_order(slots):
+    # Group by the clipped footprint's lower edge, then place from left to right.
+    return sorted(slots, key=lambda slot: (round(slot["bounds_m"][1], 9),
+                                           round(slot["bounds_m"][0], 9), slot["id"]))
+
+
+def placement_target(slot):
+    x0, y0, x1, y1 = slot["bounds_m"]
+    return {"bottom_center_m": [(x0 + x1) / 2, (y0 + y1) / 2, 0.0],
+            "yaw_deg": slot.get("yaw_deg", 90 if y1 - y0 > x1 - x0 else 0),
+            "pitch_deg": slot.get("pitch_deg", 0.0), "roll_deg": slot.get("roll_deg", 0.0),
+            "size_xy_m": sorted((x1 - x0, y1 - y0), reverse=True)}
+
+
+def brick_type(slot):
+    if "kind" in slot:
+        return "square" if slot["kind"] == "square" else "long"
+    long_side, short_side = placement_target(slot)["size_xy_m"]
+    return "square" if long_side - short_side < 0.004 else "long"
+
+
+def next_placement(slots, observations):
+    ordered = placement_order(slots)
+    states = {slot["id"]: slot["state"] for slot in observations}
+    for step, slot in enumerate(ordered, start=1):
+        state = states.get(slot["id"])
+        if state == "placed":
+            continue
+        progress = {"slot_id": slot["id"], "step": step, "total": len(ordered)}
+        if state != "empty":
+            return {**progress, "state": "review"}
+        return {**progress, "state": "ready", **placement_target(slot)}
+    return {"state": "complete", "total": len(ordered)}
+
+
 def crop_plan(layout, origin, cells):
     col, row = origin
     cols, rows = cells
@@ -82,4 +117,5 @@ def crop_plan(layout, origin, cells):
             "yaw_deg": 90 if dy > dx and not square else 0,
         })
     return {"revision": f"{layout.revision}_crop_{col}_{row}_{cols}x{rows}", "frame_id": "trial_bed",
-            "size_m": [width, depth], "slots": slots}
+            "size_m": [width, depth], "slots": slots,
+            "placement_sequence": [slot["id"] for slot in placement_order(slots)]}

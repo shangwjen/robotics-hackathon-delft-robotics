@@ -5,11 +5,39 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
 from helpers import ROOT, SETTINGS
-from wba import server
+from wba import config, server
+
+
+class StartupSources(unittest.TestCase):
+    @patch('wba.server.camera.O3R2DSource')
+    @patch('wba.server.camera.O3RSource')
+    def test_live_uses_both_ports_from_environment(self, depth, rgb):
+        env = {'IFM3D_IP': '192.0.2.5', 'WBA_CAMERA_PORT': 'port6', 'WBA_RGB_PORT': 'port5'}
+        with patch.dict(os.environ, env):
+            app = server.App(config.load_settings(), 'live')
+
+        self.assertEqual(depth.call_args.args[:2], ('192.0.2.5', 'port6'))
+        rgb.assert_called_once_with('192.0.2.5', 'port5')
+        with self.assertRaisesRegex(ValueError, 'different 2D and 3D ports'):
+            app.set_source('live', rgb_port='port6')
+        depth.return_value.close.assert_not_called()
+        rgb.return_value.close.assert_not_called()
+
+    @patch('wba.server.camera.O3R2DSource')
+    @patch('wba.server.camera.O3RSource')
+    def test_live_can_start_with_depth_only(self, depth, rgb):
+        env = {'IFM3D_IP': '169.254.139.12', 'WBA_CAMERA_PORT': 'port4', 'WBA_RGB_PORT': 'off'}
+        with patch.dict(os.environ, env):
+            app = server.App(config.load_settings(), 'live')
+
+        self.assertEqual(depth.call_args.args[:2], ('169.254.139.12', 'port4'))
+        self.assertIsNone(app.rgb_source)
+        rgb.assert_not_called()
 
 
 class Workflow(unittest.TestCase):

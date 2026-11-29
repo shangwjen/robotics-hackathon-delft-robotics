@@ -22,7 +22,8 @@ DEFAULTS = {
     'camera': {
         'model': 'O3R222',
         'ip': '192.168.0.69',          # VPU address ($IFM3D_IP overrides)
-        'port': 'port2',               # VPU port the O3R222 head is plugged into
+        'port': 'port2',               # 3D head port ($WBA_CAMERA_PORT overrides)
+        'rgb_port': '',                # optional 2D head port ($WBA_RGB_PORT overrides)
         'timeout_ms': 3000,
         # The XYZ buffer is in the O3R "user" frame: the head frame moved by the port's
         # extrinsicHeadToUser setting. ifm convention: X out of the lens (viewing direction),
@@ -96,8 +97,10 @@ def load_settings(path=None):
         with open(path) as f:
             over = json.load(f)
     s = _merge(DEFAULTS, over)
-    if os.environ.get('IFM3D_IP'):
-        s['camera']['ip'] = os.environ['IFM3D_IP']
+    for env, field in (('IFM3D_IP', 'ip'), ('WBA_CAMERA_PORT', 'port'), ('WBA_RGB_PORT', 'rgb_port')):
+        value = os.environ.get(env)
+        if value:
+            s['camera'][field] = value
     s['_path'] = path
     return s
 

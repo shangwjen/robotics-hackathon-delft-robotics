@@ -1,6 +1,6 @@
-# wrist-brick-alignment
+# Camera2Motion5 (ComputerVision5)
 
-A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. It runs on Ubuntu and you use it in a browser at `http://localhost:8090`. You don't need Node.js, ROS or Docker.
+A standalone app for the O3R222 camera on the M1013 wrist. It captures depth and RGB frames, finds bricks from depth, and uses RGB edges to refine the selected brick's position when calibration is available. Run it with Docker Compose or directly with Python.
 
 **It never moves the robot.** The result is a proposed correction for you to review, shown on the page and saved as JSON.
 
@@ -9,11 +9,35 @@ O3R222 frame ──► Capture ──► Detect bricks ──► select brick �
  (live / recorded / simulated)   OpenCV + depth   (operator)       calibration + TCP + robot pose
 ```
 
-## Quick start (Ubuntu 22.04 / 24.04, or WSL2)
+## Docker Compose on Ubuntu and WSL2
+
+On Windows, start Docker Desktop and enable WSL integration for your Ubuntu distribution. In Ubuntu, run the following from the repository root.
+
+```bash
+cd ComputerVision5
+docker compose up --build
+```
+
+Open [http://127.0.0.1:8095/](http://127.0.0.1:8095/) in your Windows browser. Live mode connects to VPU `169.254.139.12` using wrist depth on `port4` and wrist RGB on `port2`. Both ports need to be in **RUN**, and the container needs a route to the VPU. Press Ctrl+C to stop.
+
+```bash
+docker compose up                         # reuse the built image
+WBA_MODE=sim docker compose up --build    # build and test without the camera
+WBA_MODE=replay docker compose up         # replay the bundled samples
+WBA_RGB_PORT=off docker compose up        # live depth only
+```
+
+Set `IFM3D_IP`, `WBA_CAMERA_PORT`, or `WBA_RGB_PORT` to change the camera connection. `WBA_WEB_PORT` changes the host web port. To replay your own files, set `WBA_REPLAY` to a path in `data/`, such as `data/captures`.
+
+Place your wrist calibration and TCP files in `config/`. The container mounts this directory read-only and saves captures and results to the host's `data/captures/` and `results/` directories. The image includes OpenCV and the ifm SDK. The optional YOLO cross-check uses the native setup below.
+
+The simulation and replay commands also work with Docker Desktop on macOS. For live mode on Docker Desktop, check routing from the container if the host can reach the link-local VPU but the container cannot.
+
+## Native quick start (Ubuntu 22.04 / 24.04, or WSL2)
 
 ```bash
 sudo apt install python3 python3-venv          # once
-cd wrist-brick-alignment
+cd ComputerVision5
 ./run.sh              # simulated camera: try the whole workflow without hardware
 ./run.sh replay       # recorded frames in data/samples/ (or: ./run.sh replay path/to/file_or_folder)
 ./run.sh live         # the real O3R222 through the VPU (IP and port from config/settings.json)
@@ -181,24 +205,6 @@ The transform maths, the O3R access and the simulated camera follow `VIsion Plug
 - An optional OpenAI vision check for difficult scenes. This isn't built. Like YOLO, it would only ever add a second opinion to a candidate and would never replace the depth measurement.
 - Reading the capture-time pose from the robot (`m1013_api.position()` while the robot is standing still) instead of typing it in.
 
-## Docker Desktop on macOS
+## Separate 2D and 3D streams
 
-From this folder with Docker Desktop running:
-
-```bash
-docker compose up --build
-```
-
-Open http://localhost:8090. The default is a simulated scene; Ctrl+C stops the container. To try the real O3R camera, first connect and power the VPU, set the head to RUN and confirm the Mac can reach the VPU. Then run (adjust the IP and port):
-
-```bash
-IFM3D_IP=169.254.139.12 WBA_CAMERA_PORT=port4 WBA_MODE=live docker compose up --build
-```
-
-The app is served only on Mac localhost. The `config/`, `data/`, and `results/` directories are mounted from the Mac; the configuration mount is read-only. Supply your real calibration and TCP files in `config/` before attempting any physical-coordinate calculations. Data and results persist in those folders. The optional YOLO cross-check is not installed in this image.
-
-Docker Desktop uses a Linux VM on macOS. A successful Mac-to-VPU connection does not guarantee that a container can reach a link-local address such as `169.254.139.12`. If the app cannot connect, try a VPU address on a configured Ethernet subnet, or use native Ubuntu; don't assume Docker's `--network host` gives the container direct access to the Mac's Ethernet interface. Docker mode has not yet been verified with the physical camera.
-
-### Separate 2D and 3D streams
-
-In the page choose Live O3R222, enter the VPU IP, the physical **3D port**, and the separately reported **2D port**, then click Switch. The separate 2D view displays the latest JPEG. Capture freezes the latest available 3D frame and 2D image independently; Save frame writes the 2D JPEG beside the NPZ and the capture metadata reports both host receipt timestamps and their difference. The streams are not hardware synchronized or geometrically registered. The detector still uses only 3D amplitude and XYZ; do not overlay or treat 2D pixels as 3D coordinates without calibration and synchronization. No real two-port capture has been verified.
+To change the streams from the page, choose **Live O3R222**, enter the VPU IP and the separate **3D port** and **2D port**, then click **Switch**. The 2D view displays the latest JPEG. **Capture** freezes the latest available frame from each stream, and **Save frame** records both host receipt timestamps. The streams arrive independently. The optional RGB refinement uses the camera's `RGB_INFO` calibration to project the depth candidate into the RGB image. Live two-port Docker capture still needs hardware verification.

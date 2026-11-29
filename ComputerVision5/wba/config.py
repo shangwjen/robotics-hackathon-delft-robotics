@@ -21,9 +21,9 @@ APP_DIR = os.path.dirname(HERE)
 DEFAULTS = {
     'camera': {
         'model': 'O3R222',
-        'ip': '192.168.0.69',          # VPU address ($IFM3D_IP overrides)
-        'port': 'port4',               # VPU port of the O3R222 3D stream (its 2D stream is a separate port)
-        'rgb_port': 'port2',           # the same head's 2D stream (JPEG + calibration), used for 2D + 3D fusion
+        'ip': '169.254.139.12',        # VPU address ($IFM3D_IP overrides)
+        'port': 'port4',               # wrist depth ($WBA_CAMERA_PORT overrides)
+        'rgb_port': 'port2',           # wrist RGB ($WBA_RGB_PORT overrides)
         'undo_extrinsic': True,        # convert XYZ back to the head frame (origin = camera) using extrinsicHeadToUser
         'timeout_ms': 3000,
         # The XYZ buffer is in the O3R "user" frame: the head frame moved by the port's
@@ -105,8 +105,10 @@ def load_settings(path=None):
         with open(path) as f:
             over = json.load(f)
     s = _merge(DEFAULTS, over)
-    if os.environ.get('IFM3D_IP'):
-        s['camera']['ip'] = os.environ['IFM3D_IP']
+    for env, field in (('IFM3D_IP', 'ip'), ('WBA_CAMERA_PORT', 'port'), ('WBA_RGB_PORT', 'rgb_port')):
+        value = os.environ.get(env)
+        if value:
+            s['camera'][field] = value
     s['_path'] = path
     return s
 

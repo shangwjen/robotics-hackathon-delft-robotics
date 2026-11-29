@@ -139,7 +139,7 @@ class App:
         self.calib = self.tcp = None
         self.calib_error = self.tcp_error = ''
         self.reload_config()
-        self.set_source(mode, replay=replay, ip=ip, port=port)
+        self.set_source(mode, replay=replay, ip=ip, port=port, rgb_port=settings['camera'].get('rgb_port'))
 
     # ---------------------------------------------------------------- config / source
     def reload_config(self):
@@ -164,14 +164,17 @@ class App:
 
     def set_source(self, mode, replay=None, ip=None, port=None, scene=None, rgb_port=None):
         with self.lock:
+            cam = self.s['camera']
+            if rgb_port == 'off':
+                rgb_port = None
+            if mode == 'live' and rgb_port and rgb_port == (port or cam['port']):
+                raise ValueError('Choose different 2D and 3D ports, or use off for the 2D port.')
             if self.source is not None:
                 self.source.close()
             if self.rgb_source is not None:
                 self.rgb_source.close(); self.rgb_source = None
-            cam = self.s['camera']
             b = self.s['brick']
             if mode == 'live':
-                if rgb_port and rgb_port == (port or cam['port']): raise ValueError('Choose different 2D and 3D ports')
                 self.source = camera.O3RSource(ip or cam['ip'], port or cam['port'], cam['model'], cam['timeout_ms'],
                                                {'frame_name': cam['frame_name'], 'frame_axes': cam['frame_axes']})
                 if rgb_port:
@@ -503,7 +506,7 @@ def main(argv=None):
     ap.add_argument('--mode', choices=['live', 'replay', 'sim'], default='sim')
     ap.add_argument('--replay', help='.npz file or folder (replay mode)', default='data/samples')
     ap.add_argument('--ip', help='VPU IP (default from settings / $IFM3D_IP)')
-    ap.add_argument('--port', help='VPU port of the O3R222 head, e.g. port2')
+    ap.add_argument('--port', help='VPU port of the O3R222 head (default from settings / $WBA_CAMERA_PORT)')
     ap.add_argument('--settings', help='settings.json path')
     ap.add_argument('--bind', help='address to listen on (default 127.0.0.1: this computer only)')
     ap.add_argument('--http-port', type=int)

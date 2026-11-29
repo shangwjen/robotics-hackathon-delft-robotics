@@ -22,6 +22,8 @@ nav { justify-content: flex-start; } a { color: #a6e6c8; text-underline-offset: 
 #captureSteps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
 #message { min-height: 1.2em; }
 #message[data-error="true"] { color: #f2a8a4; }
+#nextPlacement { margin-top: 7px; color: #bcead5; font-weight: 600; }
+#nextPlacement[data-state="review"] { color: #edc493; }
 .views, .diagnostics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 14px; align-items: start; }
 .diagnostics { margin-top: 14px; }
 article { min-width: 0; padding: 15px; }
@@ -32,6 +34,13 @@ article { min-width: 0; padding: 15px; }
 .image p { padding: 16px; text-align: center; }
 #overlay { width: 100%; height: clamp(280px, 42vw, 490px); display: block; background: #0a0d10; border-radius: 5px; touch-action: none; cursor: grab; }
 #overlay:active { cursor: grabbing; }
+.schematic { position: relative; }
+.slot-popup { position: absolute; z-index: 2; width: min(300px, 100%); max-height: 100%; overflow: auto;
+  padding: 10px 12px; border: 1px solid #526976; border-radius: 6px; background: #192228; box-shadow: 0 6px 20px #0008; }
+.slot-popup .panel-title { margin-bottom: 6px; }
+.slot-popup dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 8px; font-size: 13px; }
+.slot-popup dt { color: #aabbbd; }
+.slot-popup dd { margin: 0; overflow-wrap: anywhere; }
 .overlay-tools, #cameraViews { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 9px; font-size: 13px; }
 button { color: inherit; font: inherit; background: #253139; padding: 5px 8px; border: 1px solid #4d5c66; border-radius: 4px; cursor: pointer; }
 button[aria-pressed="true"] { color: #d5f7e7; background: #284c3e; border-color: #4da787; }
@@ -54,10 +63,20 @@ tbody tr:last-child td { border-bottom: 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 15px; margin-top: 12px; font-size: 12px; color: #c3cece; }
 .legend b { display: inline-block; width: .8em; height: .8em; margin-right: 5px; border-radius: 2px; }
 .placed { background: #52ce9d; }
-.planned { border: 1px dashed #9bb0b7; }
 .empty { background: #82a6be; }
 .selected { background: #78d9f2; }
-.review { background: #ed9e53; }
+.review { background: #f18484; }
+.in-transit { background: #508ce9; }
+.next-up { background: #8cdbf5; }
+.unassigned { background: #c395e0; }
+#slotSchedule { margin-top: 16px; }
+#slotSchedule summary { cursor: pointer; font-weight: 650; }
+#scheduleMessage, #simulateStep { margin-top: 8px; }
+.slot-table { max-height: 260px; overflow: auto; margin-top: 6px; }
+#scheduleSlots [data-state="next_up"], #scheduleSlots [data-state="in_transit"] { color: #8fdbee; }
+#scheduleSlots [data-state="placed"] { color: #a6e6c8; }
+#scheduleSlots [data-state="misplaced"] { color: #edc493; }
+#scheduleSlots [data-state="blocked"] { color: #f18484; }
 dialog { width: min(920px, 92vw); max-height: 90vh; color: #edf3f2; background: #192228; border: 1px solid #4d5c66; border-radius: 8px; padding: 16px; }
 dialog::backdrop { background: #080c10bc; }
 .marker-images { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
@@ -97,6 +116,7 @@ dialog::backdrop { background: #080c10bc; }
       <button type="button" id="clearCalibration" disabled>Reset calibration</button>
     </div>
     <p id="message" role="status">Connecting…</p>
+    <p id="nextPlacement" role="status" hidden></p>
     <p id="calibrationDetail" class="muted" hidden></p>
   </section>
   <div class="views">
@@ -121,16 +141,37 @@ dialog::backdrop { background: #080c10bc; }
         <button type="button" id="pickBrick" disabled>Pick brick on depth</button>
         <label><input type="checkbox" id="showPlan" checked> As planned</label>
         <label><input type="checkbox" id="showObserved" checked> As performed</label>
+        <label><input type="checkbox" id="showAxes" checked> Axes</label>
       </div>
       <div id="linkedReferences" aria-label="Linked reference bricks"></div>
-      <canvas id="overlay" tabindex="0" aria-label="Interactive three-dimensional comparison of planned and observed brick placements"
-              aria-describedby="schematicHint"></canvas>
+      <div class="schematic" id="schematic">
+        <canvas id="overlay" tabindex="0" aria-label="Interactive three-dimensional comparison of planned and observed brick placements"
+                aria-describedby="schematicHint"></canvas>
+        <section id="slotPopup" class="slot-popup" role="dialog" aria-labelledby="slotPopupTitle" hidden>
+          <div class="panel-title"><h2 id="slotPopupTitle">Slot</h2><button type="button" id="closeSlot">Close</button></div>
+          <dl id="slotDetails"></dl>
+          <button type="button" id="linkPopupBrick" hidden>Link brick top in depth</button>
+        </section>
+      </div>
       <p id="schematicHint" class="muted"></p>
       <div class="legend">
-        <span><b class="planned"></b>Planned slot</span><span><b class="placed"></b>Confirmed brick</span>
-        <span><b class="empty"></b>Empty slot</span><span><b class="review"></b>Needs review</span>
+        <span><b class="empty"></b>Empty slot</span><span><b class="next-up"></b>Next up</span>
+        <span><b class="in-transit"></b>In transit</span><span><b class="placed"></b>Placed</span>
+        <span><b class="review"></b>Blocked, misplaced or needs review</span><span><b class="unassigned"></b>Unassigned brick</span>
         <span><b class="selected"></b>Reference slot</span>
       </div>
+      <details id="slotSchedule" open>
+        <summary>Slot schedule</summary>
+        <p id="scheduleMessage" class="muted" role="status"></p>
+        <button type="button" id="simulateStep" hidden>Simulate next step</button>
+        <div class="slot-table">
+          <table>
+            <thead><tr><th scope="col">Step</th><th scope="col">Slot</th><th scope="col">Status</th>
+              <th scope="col">Brick</th><th scope="col">Yaw / pitch / roll</th></tr></thead>
+            <tbody id="scheduleSlots"></tbody>
+          </table>
+        </div>
+      </details>
     </article>
   </div>
   <div class="diagnostics">
@@ -173,26 +214,46 @@ const viewNames = {rgb: "RGB camera", depth: "Colorized depth map"};
 const views = Array.from(document.querySelectorAll("[data-view]"));
 let plan, currentStatus = {};
 let installedMarkers = {}, preferredView = null, lastPreview = null;
-let lastLogKey = "", lastMarkerKey = "";
+let lastLogKey = "", lastMarkerKey = "", lastScheduleKey = "";
 let showCapture = null, busy = false, busyMessage = "", actionError = "", operation = 0;
 const references = new Map();
 let referenceCapture = null, referenceKey = "";
 const brickDialog = byId("brickDialog"), brickDepth = byId("brickDepth");
+const slotPopup = byId("slotPopup");
+const slotLabels = {empty: "Empty", next_up: "Next up", in_transit: "In transit", placed: "Placed",
+  misplaced: "Misplaced", blocked: "Blocked", review: "Needs review", unknown: "Unknown"};
+let openedSlot = null, popupKey = "";
 byId("top").onclick = () => overlay.top();
 byId("reset").onclick = () => overlay.reset();
 byId("showPlan").onchange = event => { overlay.showPlan = event.target.checked; overlay.requestDraw(); };
 byId("showObserved").onchange = event => { overlay.showObserved = event.target.checked; overlay.requestDraw(); };
+byId("showAxes").onchange = event => { overlay.showAxes = event.target.checked; overlay.requestDraw(); };
 const capturedFrame = () => currentStatus.workflow?.capture;
 byId("refSlot").onchange = event => {
   overlay.setSelected(event.target.value);
   drawStatus(currentStatus);
 };
-overlay.onSelect = id => {
-  if (byId("refSlot").disabled) return;
-  byId("refSlot").value = id;
+overlay.onSelect = (id, point) => {
+  openedSlot = {id, ...point};
+  if (!byId("refSlot").disabled) byId("refSlot").value = id;
   overlay.setSelected(id);
   drawStatus(currentStatus);
-  if (!byId("pickBrick").disabled) openBrickPicker();
+};
+function closeSlotPopup() {
+  if (!openedSlot) return;
+  openedSlot = null;
+  popupKey = "";
+  slotPopup.hidden = true;
+  overlay.setSelected(byId("refSlot").disabled ? "" : byId("refSlot").value);
+}
+byId("closeSlot").onclick = closeSlotPopup;
+document.addEventListener("pointerdown", event => {
+  if (openedSlot && !slotPopup.contains(event.target)) closeSlotPopup();
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") closeSlotPopup(); });
+byId("linkPopupBrick").onclick = () => {
+  closeSlotPopup();
+  openBrickPicker();
 };
 byId("switchFrame").onclick = () => { showCapture = !showCapture; drawStatus(currentStatus); };
 byId("captureFrame").onclick = () => {
@@ -203,6 +264,7 @@ byId("evaluate").onclick = () => {
   const capture = capturedFrame();
   if (capture) return act(`/api/capture/${capture.id}/evaluate`, null, true);
 };
+byId("simulateStep").onclick = () => act("/api/scheduler/simulate");
 byId("detectPlanes").onclick = () => {
   const capture = capturedFrame();
   if (capture) return act(`/api/capture/${capture.id}/detect`);
@@ -302,7 +364,7 @@ async function act(path, body, freeze = false) {
   drawStatus(currentStatus);
   try {
     const response = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(detect ? 65000 : 15000)});
+      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(15000)});
     const workflow = await response.json();
     if (!response.ok) throw new Error(workflow.error || String(response.status));
     if (freeze) showCapture = true;
@@ -417,16 +479,120 @@ function drawLogs(logs) {
   byId("logEmpty").hidden = logs.length > 0;
 }
 
+function drawPlacement(placement) {
+  const line = byId("nextPlacement");
+  line.hidden = !placement;
+  if (!placement) return;
+  let text;
+  if (placement.state === "complete") {
+    text = `Layout complete · ${placement.total} slots laid.`;
+  } else if (placement.state === "review") {
+    text = `Step ${placement.step} of ${placement.total} · Check ${placement.slot_id} before continuing.`;
+  } else {
+    const [x, y, z] = placement.bottom_center_m.map(value => (value * 1000).toFixed(1));
+    const size = placement.size_xy_m.map(value => Math.round(value * 1000)).join(" × ");
+    text = `Next brick · Step ${placement.step} of ${placement.total} · ${placement.slot_id} (${size} mm)`
+      + ` · Bed-frame bottom center X ${x}, Y ${y}, Z ${z} mm · Rotation ${placement.yaw_deg}°`;
+  }
+  line.dataset.state = placement.state;
+  if (line.textContent !== text) line.textContent = text;
+}
+
+function drawSchedule(schedule, demo) {
+  const simulation = byId("simulateStep");
+  const job = schedule?.job, command = schedule?.next_command;
+  simulation.hidden = !demo;
+  simulation.disabled = busy || (!command && job?.stage !== "started");
+  simulation.textContent = job?.stage === "started" ? `Finish simulated ${job.phase}`
+    : command ? `Simulate ${command.action} for ${command.slot_id}` : "Simulate next step";
+  const message = schedule?.error || (job?.phase === "verify"
+    ? `Capture and evaluate to verify the simulated placement at ${job.slot_id}.`
+    : job?.stage === "started" ? `Simulated ${job.phase} in progress at ${job.slot_id}.`
+      : command ? `Queued ${command.action} command for ${command.slot_id}.`
+        : job ? `Check that ${job.slot_id} is clear before continuing.`
+          : schedule?.checked_capture == null ? "Evaluate a capture to update the slot schedule." : "");
+  const line = byId("scheduleMessage");
+  if (line.textContent !== message) line.textContent = message;
+
+  const slots = schedule?.slots || [];
+  const key = JSON.stringify(slots);
+  if (key === lastScheduleKey) return;
+  lastScheduleKey = key;
+  byId("scheduleSlots").replaceChildren(...slots.map(slot => {
+    const row = document.createElement("tr");
+    const needsReview = slot.observation === "unknown" || slot.observation === "review";
+    const state = needsReview && slot.status === "empty" ? "Empty · unverified"
+      : slotLabels[slot.status];
+    for (const value of [slot.step, slot.id, state, slot.brick_type === "long" ? "Long" : "Square",
+      [slot.yaw_deg, slot.pitch_deg, slot.roll_deg].map(angle => `${angle}°`).join(" / ")]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    row.children[2].dataset.state = slot.status;
+    return row;
+  }));
+}
+
+function drawSlotPopup(workflow) {
+  if (!openedSlot) return;
+  const slot = plan?.slots.find(slot => slot.id === openedSlot.id);
+  if (!slot) return closeSlotPopup();
+  const schedule = workflow?.scheduler?.slots?.find(item => item.id === slot.id);
+  const depth = workflow?.capture?.evaluation?.slots?.find(item => item.id === slot.id);
+  const [x0, y0, x1, y1] = slot.bounds_m;
+  const mm = x => (x * 1000).toFixed(1);
+  const center = schedule?.bottom_center_m || [(x0 + x1) / 2, (y0 + y1) / 2, 0];
+  const state = schedule?.status === "empty" && ["unknown", "review"].includes(schedule.observation)
+    ? "Unverified" : slotLabels[schedule?.status || depth?.state] || "Not checked";
+  const values = [
+    ["Status", state],
+    ["Plan step", schedule?.step ?? "—"],
+    ["Brick", `${slot.kind === "square" ? "Square" : "Long"} · ${schedule?.size_xy_m?.map(x => Math.round(x * 1000)).join(" × ")
+      || [x1 - x0, y1 - y0].map(x => Math.round(x * 1000)).join(" × ")} mm`],
+    ["Bed target", `X ${mm(center[0])}, Y ${mm(center[1])}, Z ${mm(center[2])} mm`],
+    ["Yaw / pitch / roll", [schedule?.yaw_deg ?? slot.yaw_deg ?? 0, schedule?.pitch_deg ?? 0,
+      schedule?.roll_deg ?? 0].map(angle => `${angle}°`).join(" / ")],
+    ["Depth result", depth ? slotLabels[depth.state] : "Not checked"],
+    ["Depth coverage", depth ? `${Math.round(depth.coverage * 100)}%` : "Not checked"],
+    ["Positioning quality", schedule?.positioning_quality_score ?? "Not scored"],
+  ];
+  if (depth?.evidence === "sides") {
+    values.push(["Depth evidence", `${depth.side_faces} fitted side ${depth.side_faces === 1 ? "face" : "faces"}`]);
+  } else if (depth?.evidence === "top") {
+    values.push(["Depth evidence", "Brick top"]);
+  } else if (depth?.evidence === "shared_top") {
+    values.push(["Depth evidence", "Shared top across slots"]);
+  }
+  if (depth?.center_xy_m) {
+    values.push(["Measured center", `X ${mm(depth.center_xy_m[0])}, Y ${mm(depth.center_xy_m[1])} mm`]);
+  }
+  const key = JSON.stringify([openedSlot.id, values]);
+  byId("linkPopupBrick").hidden = byId("pickBrick").disabled;
+  if (key !== popupKey || slotPopup.hidden) {
+    popupKey = key;
+    byId("slotPopupTitle").textContent = slot.id;
+    byId("slotDetails").replaceChildren(...values.flatMap(([name, value]) => {
+      const term = document.createElement("dt"), detail = document.createElement("dd");
+      term.textContent = name;
+      detail.textContent = value;
+      return [term, detail];
+    }));
+    slotPopup.hidden = false;
+  }
+  const box = byId("schematic");
+  slotPopup.style.left = `${Math.max(0, Math.min(openedSlot.x + 10, box.clientWidth - slotPopup.offsetWidth))}px`;
+  slotPopup.style.top = `${Math.max(0, Math.min(openedSlot.y + 10, box.clientHeight - slotPopup.offsetHeight))}px`;
+}
+
 function drawStatus(status) {
   currentStatus = status;
   const capture = status.workflow?.capture;
   const calibration = status.workflow?.calibration;
   const evaluation = capture?.evaluation;
+  const scheduler = status.workflow?.scheduler;
   const plane = capture?.plane;
   const reference = capture?.reference;
-  const usesOpenAI = status.plane_detector === "openai";
-  const missingKey = usesOpenAI && !status.openai_configured;
-  const missingRgb = usesOpenAI && capture && !capture.preview_views.includes("rgb");
   if ((capture?.id ?? null) !== referenceCapture) {
     referenceCapture = capture?.id ?? null;
     references.clear();
@@ -460,6 +626,8 @@ function drawStatus(status) {
   byId("count").textContent = `${evaluation?.placed_count ?? "—"} / ${plan?.slots.length ?? "—"}`;
   byId("countDetail").textContent = evaluation
     ? `${evaluation.empty_count} empty · ${evaluation.review_count} need review` : "";
+  drawPlacement(scheduler ? scheduler.placement : evaluation?.placement);
+  drawSchedule(scheduler, status.mode === "demo");
   const depthPort = status.camera_port, rgbPort = status.rgb_port;
   byId("source").textContent = {demo: "Simulation", replay: "Replay", live: "Fixed cameras"}[status.mode] || "—";
   byId("sourceDetail").textContent = status.mode === "live"
@@ -480,9 +648,7 @@ function drawStatus(status) {
   const hasDepth = Boolean(capture?.preview_views.includes("depth"));
   byId("captureFrame").disabled = busy || !status.can_capture;
   byId("detectPlanes").hidden = Boolean(calibration);
-  byId("detectPlanes").disabled = busy || !capture || Boolean(calibration || missingKey || missingRgb);
-  byId("detectPlanes").textContent = usesOpenAI ? "Detect planes with OpenAI" : "Detect planes";
-  byId("detectPlanes").title = usesOpenAI ? "Send this capture’s RGB and depth to OpenAI" : "";
+  byId("detectPlanes").disabled = busy || !hasDepth || Boolean(calibration);
   byId("locateMarker").hidden = Boolean(calibration) || !capture?.can_locate_marker;
   byId("locateMarker").disabled = busy;
   byId("calibrate").hidden = Boolean(calibration);
@@ -492,6 +658,7 @@ function drawStatus(status) {
   byId("refSlot").disabled = busy || Boolean(calibration);
   byId("pickBrick").hidden = Boolean(calibration);
   byId("pickBrick").disabled = busy || !hasDepth || !selected || Boolean(calibration);
+  drawSlotPopup(status.workflow);
   byId("switchFrame").hidden = !capture;
   byId("switchFrame").textContent = frozen ? "Live preview" : "Show capture";
 
@@ -506,18 +673,18 @@ function drawStatus(status) {
   byId("message").textContent = actionError || (busy ? busyMessage : (!capture && status.error) || guide);
   byId("calibrationDetail").hidden = !calibration;
   byId("calibrationDetail").textContent = calibration?.slot_ids
-    ? `${calibration.slot_ids.join(", ")} · bedding ${calibration.height_mm} mm below the tops · ${calibration.top_rms_mm} mm fit RMS`
+    ? `${calibration.slot_ids.join(", ")} · ${calibration.fit_method || "Brick tops"} · bedding ${calibration.height_mm} mm below tops`
+      + ` · ${calibration.bed_rms_mm ?? calibration.top_rms_mm} mm fit RMS`
     : calibration ? `Reference ${calibration.slot_id} · ${calibration.measured_distance_mm} mm from marker` : "";
 
   const rate = status.update_hz ? ` · ${status.update_hz} updates/s` : "";
   byId("frame").textContent = frozen ? `Capture ${capture.id}` : status.fresh ? `Live ${status.sequence}${rate}` : "";
   drawPreview(status, frozen);
-  overlay.setScene(plan, evaluation?.slots || []);
+  const unassigned = evaluation?.unassigned_bricks || [];
+  overlay.setScene(plan, scheduler?.slots || [], evaluation?.slots || [], unassigned);
   byId("showObserved").disabled = !evaluation;
-  byId("schematicHint").textContent = evaluation
-    ? "Green shows laid slots. Drag to orbit."
-    : calibration ? "Drag to orbit the plan."
-      : "Click a placed slot to link it to the captured depth.";
+  const looseHint = unassigned.length ? ` ${unassigned.length} unassigned ${unassigned.length === 1 ? "brick" : "bricks"}.` : "";
+  byId("schematicHint").textContent = `Click a slot for details. # marks the laying order.${looseHint}`;
 }
 
 json("/api/markers").then(({markers}) => {

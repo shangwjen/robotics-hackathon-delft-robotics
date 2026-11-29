@@ -7,11 +7,14 @@ import cv2
 import numpy as np
 
 from .bed import BedPlane, depth_edge_point, fit_surface
-from .brick_calibration import calibrate_from_tops
+from .brick_calibration import calibrate_from_bricks
 from .markers import enhance_intensity
 from .observe import Analyzer, frameshape, gray_preview, measure_slot
+from .plan import next_placement
 from .preview import draw_registered_rgb, rgb_image
 from .rgb_geometry import RgbBedProjection, load_rgb_geometry
+from .scheduler import SlotScheduler
+from .slot_observation import observe_layout
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,7 @@ class CaptureWorkflow:
     def __init__(self, plan, settings):
         self.plan, self.settings = plan, settings
         self.rgb_geometry = load_rgb_geometry(settings.get("rgb_calibration"))
+        self.scheduler = SlotScheduler(plan)
         self.capture = None
         self.calibration = None
 
@@ -148,27 +152,25 @@ class CaptureWorkflow:
 
     def freeze(self, frame):
         self.capture = self._new_capture(frame)
+        self.scheduler.invalidate_check()
 
     def require_capture(self, capture_id):
         if self.capture is None or self.capture.id != capture_id:
             raise LookupError("This capture is no longer active. Capture a fresh frame.")
         return self.capture
 
-    def detect(self, capture_id, depth_roi=None):
+    def detect(self, capture_id):
         capture = self.require_capture(capture_id)
-        settings = self.settings if depth_roi is None else {**self.settings, "bed_roi": depth_roi}
-        detector = Analyzer(self.plan, settings, 1)
-        reuse_plane = self.calibration is not None and depth_roi is None
+        detector = Analyzer(self.plan, self.settings, 1)
+        reuse_plane = self.calibration is not None
         if reuse_plane:
             detector.bed_plane = self.calibration.plane
-        if self.calibration is not None:
             detector.rgb_bed_projection = self.calibration.rgb_projection
         # Decode both markers again on the frozen images rather than using the live scan cache.
         report, previews = detector.analyze({**capture.frame, "rgb_frame_id": None, "depth_frame_id": None}, measure=False)
         planes = {"bed_samples": 0, "brick_top_samples": 0,
-                  "source": ("Saved calibration" if reuse_plane else
-                             "OpenAI region" if depth_roi is not None else "Local depth region"),
-                  "depth_roi": None if reuse_plane else list(settings["bed_roi"])}
+                  "source": "Saved calibration" if reuse_plane else "Local depth region",
+                  "depth_roi": None if reuse_plane else list(self.settings["bed_roi"])}
         if detector.bed_plane is not None:
             xyz, _, valid = frameshape(capture.frame)
             points = xyz[valid]
@@ -254,7 +256,8 @@ class CaptureWorkflow:
             fit = self._fit_reference_tops(xyz, valid, references)
             capture.planes = None
             capture.report = {**capture.report, "plane_error": None,
-                              "plane": {"source": "Selected brick tops", "rms_mm": fit.details["top_rms_mm"]}}
+                              "plane": {"source": fit.details.get("fit_method", "Selected brick tops"),
+                                        "rms_mm": round(1000 * fit.plane.rms_m, 1)}}
         else:
             self._detected(capture_id)
             slot = next((slot for slot in self.plan["slots"] if slot["id"] == slot_id), None)
@@ -286,7 +289,7 @@ class CaptureWorkflow:
                 raise ValueError(f"Pick the physical brick top for {slot_id} inside the depth capture.")
             used.add(slot_id)
             selected.append((slots[slot_id], point))
-        plane, rotation, offset, details = calibrate_from_tops(
+        plane, rotation, offset, details = calibrate_from_bricks(
             xyz, valid, selected, self.settings["bed_x_axis_xyz"], self.settings["height_tolerance_m"])
         return Calibration(plane, None, rotation, offset, details)
 
@@ -315,14 +318,15 @@ class CaptureWorkflow:
               and capture.previews["rgb"].shape[:2] == calibration.rgb_shape):
             if np.linalg.norm(capture.rgb_corners - calibration.rgb_corners, axis=1).max() > 6:
                 raise ValueError("The RGB edge marker moved. Reset calibration and capture again.")
-        points = xyz[valid] @ calibration.rotation + calibration.offset
-        inside = ((points[:, :2] >= 0) & (points[:, :2] <= self.plan["size_m"])).all(axis=1)
-        points = points[inside]
-        slots = [measure_slot(points, slot, self.settings["height_tolerance_m"]) for slot in self.plan["slots"]]
+        local_xyz = xyz @ calibration.rotation + calibration.offset
+        slots, unassigned = observe_layout(local_xyz, valid, self.plan["slots"], self.settings["height_tolerance_m"])
         capture.evaluation = {"slots": slots, "placed_count": sum(slot["state"] == "placed" for slot in slots),
                               "empty_count": sum(slot["state"] == "empty" for slot in slots),
-                              "review_count": sum(slot["state"] in ("unknown", "review") for slot in slots)}
+                              "review_count": sum(slot["state"] not in ("empty", "placed") for slot in slots),
+                              "placement": next_placement(self.plan["slots"], slots),
+                              "unassigned_bricks": unassigned}
         self._registered_preview(capture, slots)
+        self.scheduler.observe(capture.id, capture.frame.get("depth_frame_id"), slots)
 
     def _registered_preview(self, capture, slots):
         if self.calibration is None or "rgb" not in capture.previews:
@@ -344,6 +348,7 @@ class CaptureWorkflow:
         capture.encoded = {}
 
     def reset_calibration(self):
+        self.scheduler.reset()
         if self.capture is not None:
             capture = self.capture
             detector = Analyzer(self.plan, self.settings, 1)
@@ -355,4 +360,5 @@ class CaptureWorkflow:
 
     def summary(self):
         return {"capture": self.capture.summary() if self.capture else None,
-                "calibration": self.calibration.details if self.calibration else None}
+                "calibration": self.calibration.details if self.calibration else None,
+                "scheduler": self.scheduler.summary()}

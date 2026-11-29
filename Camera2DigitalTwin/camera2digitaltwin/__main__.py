@@ -17,7 +17,6 @@ import cv2
 from .observe import Analyzer
 from .markers import marker_image
 from .plan import APP_ROOT, load_config, load_plan
-from .plane_api import OpenAIPlaneLocator
 from .source import source_frames
 from .workflow import CaptureWorkflow
 
@@ -37,11 +36,6 @@ class Monitor:
         self.lock = threading.Lock()
         self.workflow_lock = threading.Lock()
         self.workflow = CaptureWorkflow(plan, settings)
-        self.plane_mode = os.environ.get("TWIN_PLANE_DETECTOR", "openai")
-        if self.plane_mode not in ("openai", "local"):
-            raise ValueError("TWIN_PLANE_DETECTOR must be openai or local.")
-        self.plane_locator = OpenAIPlaneLocator() if self.plane_mode == "openai" else None
-        self.pending_detection = None
         self.stop = threading.Event()
         self.latest_frame = None
         self.updated_at = None
@@ -165,41 +159,7 @@ class Monitor:
         return (self.error is None and self.updated_at is not None
                 and time.monotonic() - self.updated_at < max(5, 2 * self.args.interval))
 
-    def _detect_capture(self, capture_id):
-        with self.workflow_lock:
-            capture = self.workflow.require_capture(capture_id)
-            if self.plane_locator is None:
-                return self._fit_capture(capture_id, None)
-            if self.pending_detection is not None:
-                raise ValueError("Wait for the current OpenAI plane request to finish.")
-            self.pending_detection = capture_id
-            revision = capture.revision
-        with self.lock:
-            self._log("info", f"Capture {capture_id} · requesting bedding region from OpenAI ({self.plane_locator.model}).")
-        try:
-            roi = self.plane_locator.find_roi(capture.frame, self.settings["bed_roi"])
-            with self.workflow_lock:
-                if self.workflow.require_capture(capture_id).revision != revision:
-                    raise ValueError("The capture changed during plane detection. Click Detect planes again.")
-                return self._fit_capture(capture_id, roi)
-        finally:
-            with self.workflow_lock:
-                self.pending_detection = None
-
-    def _fit_capture(self, capture_id, roi):
-        self.workflow.detect(capture_id, roi)
-        capture = self.workflow.capture
-        with self.lock:
-            self._log("info", f"Capture {capture_id} · {capture.planes['source']}"
-                      f" · {capture.planes['bed_samples']} bedding samples"
-                      f" · {capture.planes['brick_top_samples']} samples near brick height.")
-            if capture.report["reference_error"]:
-                self._log("warn", capture.report["reference_error"])
-        return self.workflow.summary()
-
     def capture_action(self, action, capture_id=None, slot_id=None, point=None, references=None):
-        if action == "detect":
-            return self._detect_capture(capture_id)
         if action in ("capture", "evaluate-latest"):
             with self.lock:
                 if not self.is_fresh():
@@ -209,12 +169,23 @@ class Monitor:
             if action == "capture":
                 self.workflow.freeze(snapshot)
                 message = f"Captured frame {self.workflow.capture.id}."
+            elif action == "detect":
+                self.workflow.detect(capture_id)
+                capture = self.workflow.capture
+                planes = capture.planes
+                message = (f"Capture {capture_id} · {planes['source']} · {planes['bed_samples']} bedding samples"
+                           f" · {planes['brick_top_samples']} samples near brick height.")
+                if capture.report["reference_error"]:
+                    with self.lock:
+                        self._log("warn", capture.report["reference_error"])
             elif action == "calibrate":
                 self.workflow.calibrate(capture_id, slot_id, references=references)
                 detail = self.workflow.calibration.details
                 if "slot_ids" in detail:
+                    fit = detail.get("fit_method", "Brick tops")
+                    rms = detail.get("bed_rms_mm", detail["top_rms_mm"])
                     message = (f"Calibrated from {', '.join(detail['slot_ids'])} · bedding {detail['height_mm']:.0f} mm"
-                               f" below the tops · {detail['top_rms_mm']:.1f} mm plane RMS.")
+                               f" below the tops · {fit} · {rms:.1f} mm plane RMS.")
                 else:
                     message = f"Calibrated with {slot_id} · {detail['measured_distance_mm']:.0f} mm from marker."
             elif action == "locate-marker":
@@ -229,6 +200,16 @@ class Monitor:
                 result = capture.evaluation
                 message = (f"Capture {capture.id} · saved calibration · {result['placed_count']} laid"
                            f" · {result['empty_count']} empty · {result['review_count']} need review.")
+            elif action == "simulate":
+                if self.args.mode != "demo":
+                    raise ValueError("Scheduler simulation is available in demo mode.")
+                capture = self.workflow.capture
+                with self.lock:
+                    depth_id = (self.latest_frame or {}).get("depth_frame_id")
+                phase, event, target = self.workflow.scheduler.simulate_step(capture.id if capture else 0, depth_id)
+                if (phase, event) == ("place", "succeeded"):
+                    self.args.demo_placed_slots = getattr(self.args, "demo_placed_slots", frozenset()) | {target}
+                message = f"Demo {phase} {event} at {target}."
             elif action == "reset":
                 self.workflow.reset_calibration()
                 message = "Bedding calibration reset."
@@ -252,8 +233,7 @@ class Monitor:
                       "can_capture": fresh and self.latest_frame is not None and "xyz" in self.latest_frame,
                       "logs": list(self.logs), **report}
         with self.workflow_lock:
-            return {**status, "workflow": self.workflow.summary(), "plane_detector": self.plane_mode,
-                    "openai_configured": bool(self.plane_locator and self.plane_locator.key)}
+            return {**status, "workflow": self.workflow.summary()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -317,6 +297,10 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.monitor.capture_action("capture")
             elif path == ["api", "layout", "evaluate"]:
                 result = self.monitor.capture_action("evaluate-latest")
+            elif path == ["api", "scheduler", "simulate"]:
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json({"error": "Simulation requires a JSON request."}, 415)
+                result = self.monitor.capture_action("simulate")
             elif path == ["api", "calibration", "reset"]:
                 result = self.monitor.capture_action("reset")
             elif (len(path) == 4 and path[:2] == ["api", "capture"]

@@ -13,7 +13,8 @@ COPY web/ ./web/
 COPY config/settings.json config/calib_wrist.example.json config/tcp.example.json ./config/
 COPY data/samples/ ./data/samples/
 
-RUN python -c "from ifm3dpy.device import O3R; from ifm3dpy.framegrabber import FrameGrabber; import wba.server"
+RUN python -c "from ifm3dpy.device import O3R; from ifm3dpy.framegrabber import FrameGrabber; \
+    from ifm3dpy.deserialize import RGBInfoV1; import wba.server"
 
 EXPOSE 8090
 ENTRYPOINT ["python", "-m", "wba.server", "--bind", "0.0.0.0", "--http-port", "8090"]

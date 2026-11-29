@@ -136,7 +136,10 @@ function view() { return document.querySelector('input[name=view]:checked').valu
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 
 async function refreshStatus() {
-  try { st = await api('status'); } catch (e) { $('camState').textContent = 'app not reachable'; return; }
+  let status;
+  try { status = await api('status'); } catch (e) { $('camState').textContent = 'app not reachable'; return; }
+  const firstStatus = !st;
+  st = status;
   const s = st.source;
   $('modeBadge').className = 'badge b-' + s.kind; $('modeBadge').textContent = s.label;
   badge($('liveTag'), s.kind);
@@ -149,8 +152,12 @@ async function refreshStatus() {
   $('srcErr').textContent = s.error || '';
   const rgb=st.rgb_source; $('rgbStatus').textContent=rgb ? `${rgb.port}: ${rgb.connected ? 'connected' : (rgb.error || 'waiting for frames')} · ${rgb.frames} frames` : 'not enabled';
   if (document.activeElement !== $('mode')) $('mode').value = s.kind === 'simulated' ? 'sim' : s.kind;
-  if (!$('ip').value) $('ip').value = st.camera.ip;
-  if (!$('port').value) $('port').value = st.camera.port;
+  if (firstStatus) {
+    $('ip').value = s.ip || st.camera.ip;
+    $('port').value = s.port || st.camera.port;
+    const rgbPort = rgb?.port || st.camera.rgb_port;
+    $('rgbPort').value = rgbPort && rgbPort !== 'off' ? rgbPort : '';
+  }
   $('replayNav').style.display = s.kind === 'replay' ? '' : 'none';
   if (s.kind === 'replay') $('rinfo').textContent = s.file ? `${s.index + 1}/${s.count}: ${s.file.split('/').pop()}` : '';
   showOpts();

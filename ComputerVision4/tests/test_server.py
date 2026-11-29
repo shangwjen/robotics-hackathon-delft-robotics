@@ -5,11 +5,34 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
 from helpers import ROOT, SETTINGS
-from wba import server
+from wba import config, server
+
+
+class StartupSources(unittest.TestCase):
+    @patch('wba.server.camera.O3R2DSource')
+    @patch('wba.server.camera.O3RSource')
+    def test_compose_camera_settings_reach_both_live_sources(self, depth, rgb):
+        env = {'IFM3D_IP': '169.254.139.12', 'WBA_CAMERA_PORT': 'port4', 'WBA_RGB_PORT': 'port2'}
+        with patch.dict(os.environ, env):
+            app = server.App(config.load_settings(), 'live')
+
+        self.assertEqual(depth.call_args.args[:2], ('169.254.139.12', 'port4'))
+        rgb.assert_called_once_with('169.254.139.12', 'port2')
+        with self.assertRaisesRegex(ValueError, 'different 2D and 3D ports'):
+            app.set_source('live', rgb_port='port4')
+        depth.return_value.close.assert_not_called()
+        rgb.return_value.close.assert_not_called()
+
+        with patch.dict(os.environ, {**env, 'WBA_CAMERA_PORT': 'port2', 'WBA_RGB_PORT': 'off'}):
+            app = server.App(config.load_settings(), 'live')
+        self.assertEqual(depth.call_args.args[:2], ('169.254.139.12', 'port2'))
+        self.assertIsNone(app.rgb_source)
+        rgb.assert_called_once()
 
 
 class Workflow(unittest.TestCase):

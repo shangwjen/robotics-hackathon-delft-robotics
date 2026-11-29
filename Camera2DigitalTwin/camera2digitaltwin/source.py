@@ -1,7 +1,7 @@
 """Live fixed RGB and depth streams, deterministic demo, and NPZ replay."""
 
 from contextlib import suppress
-from itertools import cycle, repeat
+from itertools import cycle
 from pathlib import Path
 import sys
 import threading
@@ -124,16 +124,28 @@ def demo_frame(plan, settings, placed):
     return {"xyz": xyz, "amplitude": amplitude, "confidence": np.zeros(x.shape, dtype=np.uint8)}
 
 
+def demo_frames(args, plan, settings, stop):
+    slots = plan["slots"][::2] + plan["slots"][1::2]
+    initial = {slot["id"] for slot in slots[:args.demo_bricks]}
+    previous = None
+    frame_id = 0
+    while not stop.is_set():
+        placed = initial | getattr(args, "demo_placed_slots", frozenset())
+        if placed != previous:
+            frame_id += 1
+            frame = demo_frame(plan, settings, placed)
+            gray = cv2.resize(frame["amplitude"], None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+            frame["rgb"] = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+            frame["depth_frame_id"] = frame_id
+            previous = placed
+        yield frame
+
+
 def source_frames(args, plan, settings, stop):
     if args.mode == "live":
         return live_frames(args.ip, args.camera_port, args.rgb_port, stop)
     if args.mode == "demo":
-        slots = plan["slots"][::2] + plan["slots"][1::2]
-        placed = {slot["id"] for slot in slots[:args.demo_bricks]}
-        frame = demo_frame(plan, settings, placed)
-        gray = cv2.resize(frame["amplitude"], None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
-        frame["rgb"] = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        return repeat(frame)
+        return demo_frames(args, plan, settings, stop)
     path = Path(args.replay)
     files = sorted(path.glob("*.npz")) if path.is_dir() else ([path] if path.is_file() else [])
     if not files:
