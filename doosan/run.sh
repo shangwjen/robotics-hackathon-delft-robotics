@@ -9,6 +9,7 @@
 #   ./run.sh watch          the same, refreshing every second (Ctrl+C to quit)
 #   ./run.sh real <IP>      connect to the real robot (default 192.168.137.100)
 #   ./run.sh gui [IP]       control panel with live log at http://localhost:8080 (sim or real robot)
+#   ./run.sh motion-gui     MoveIt brick pattern from the browser + run logs, http://localhost:8081
 #   ./run.sh shell          open a terminal inside the container
 #   ./run.sh stop           stop everything
 set -e
@@ -160,6 +161,26 @@ case "${1:-}" in
     (sleep 3; browse "http://localhost:8080") &
     in_ros python3 /ros2_ws/tools/robot_gui/robot_gui.py --bind "$GUI_BIND" --host "$HOST" "${@:3}"
     ;;
+  motion-gui)
+    # [Added by Claude, 2026-11-29] Motion panel: runs brick_pattern.main() with points from the browser and
+    # saves every run's log to ros2_ws/gui_logs/motion/. Needs the driver and MoveIt already running.
+    # It joins the running container and never recreates it (that would stop the driver).
+    if ! docker compose ps --status running --services 2>/dev/null | grep -q '^ros$'; then
+      echo "The ros container is not running. Start the driver first (./run.sh brick moveit:=true, or ./run.sh gui <IP>)."
+      exit 1
+    fi
+    MBIND=0.0.0.0
+    if [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' m1013-ros 2>/dev/null)" = host ]; then
+      MBIND=127.0.0.1   # host network (Linux, real robot): keep the panel private to this laptop
+    elif ! docker compose port ros 8081 >/dev/null 2>&1; then
+      echo "Port 8081 is not open on the running container (it was created before the motion panel existed)."
+      echo "Stop the driver, run 'docker compose up -d ros' once, start the driver again, then retry."
+      exit 1
+    fi
+    echo "Motion panel: http://localhost:8081   (Ctrl+C here to quit; logs go to ros2_ws/gui_logs/motion/)"
+    (sleep 3; browse "http://localhost:8081") &
+    in_ros python3 /ros2_ws/tools/motion_gui/motion_gui.py --bind "$MBIND" "${@:2}"
+    ;;
   shell)
     docker compose up -d ros
     in_ros bash
@@ -171,6 +192,6 @@ case "${1:-}" in
     docker compose --profile sim down
     ;;
   *)
-    sed -n 2,13p "$0"
+    sed -n 2,14p "$0"
     ;;
 esac

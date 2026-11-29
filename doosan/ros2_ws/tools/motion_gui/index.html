@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!-- [Written by Claude, 2026-11-29] M1013 motion panel page, served by motion_gui.py -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>M1013 Motion Panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#dde1e6; --text:#1d2329; --muted:#66707a; --accent:#2457c5;
+          --ok:#1f8a4c; --warn:#b26b00; --err:#c62828; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:16px; align-items:center; padding:10px 16px; background:#1d2329; color:#fff; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  .pill { padding:2px 8px; border-radius:10px; background:#3a434c; font-size:12px; white-space:nowrap; }
+  .pill.ok { background:var(--ok); } .pill.warn { background:var(--warn); } .pill.err { background:var(--err); }
+  #stop { margin-left:auto; background:var(--err); color:#fff; border:0; font-weight:700; font-size:16px;
+          padding:10px 28px; border-radius:6px; cursor:pointer; }
+  #stop:hover { filter:brightness(1.1); }
+  main { display:grid; grid-template-columns: minmax(420px, 560px) 1fr; gap:12px; padding:12px; height:calc(100vh - 56px); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; }
+  h2 { font-size:14px; margin:0 0 8px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { padding:3px 4px; text-align:left; border-bottom:1px solid var(--line); }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  td input[type=number] { width:76px; } td select { width:64px; }
+  tr.sel { background:#e8efff; }
+  input, select, button { font:inherit; }
+  input[type=number], input[type=text], select { padding:3px 5px; border:1px solid var(--line); border-radius:4px; }
+  button { padding:5px 10px; border:1px solid var(--line); background:#fff; border-radius:5px; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+  .muted { color:var(--muted); font-size:12px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-family:var(--mono); font-size:12px; }
+  #log { font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-word; flex:1; overflow:auto;
+         background:#0f1419; color:#d6dde4; border-radius:6px; padding:8px; }
+  #log .l { padding:1px 0; } #log .t { color:#7d8892; } #log .s { color:#8fb4ff; }
+  #log .WARN { color:#ffcc66; } #log .ERROR, #log .FATAL { color:#ff7b72; font-weight:600; } #log .DEBUG { color:#7d8892; }
+  .logcard { display:flex; flex-direction:column; min-height:0; }
+  #summary { font-family:var(--mono); font-size:12px; max-height:110px; overflow:auto; margin-top:6px; }
+  #summary div { color:var(--err); } #summary div.WARN { color:var(--warn); }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>M1013 Motion Panel</h1>
+  <span class="pill" id="p-ros">ROS …</span>
+  <span class="pill" id="p-state">robot …</span>
+  <span class="pill" id="p-run">idle</span>
+  <span class="pill" id="p-last" title="last run">no run yet</span>
+  <button id="stop" title="Esc">STOP</button>
+</header>
+<main>
+  <section class="card">
+    <h2>Pattern <span class="muted">(flange / link_6 position in mm relative to base_link, run top to bottom)</span></h2>
+    <table>
+      <thead><tr><th></th><th>#</th><th>x</th><th>y</th><th>z</th><th>tool</th><th>max descent</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="row">
+      <button id="add">+ point</button>
+      <button id="addpose" title="add a point at the current flange position">+ current pose</button>
+      <button id="defaults">Load from brick_pattern.py</button>
+    </div>
+    <div class="row">
+      <label>Repeat <input type="number" id="repeat" min="1" max="100" value="1" style="width:56px"></label>
+      <label><input type="checkbox" id="level"> keep tool level</label>
+      <label><input type="checkbox" id="stopnc"> stop if no contact</label>
+    </div>
+    <div class="row">
+      <label>Velocity scaling <input type="number" id="vel" step="0.01" min="0.01" placeholder="default" style="width:90px"></label>
+      <span class="muted" id="velnote"></span>
+    </div>
+    <div class="row">
+      <button class="primary" id="run-all">▶ Run pattern</button>
+      <button id="run-sel" title="MoveIt above the selected point, then the descent and lift">Touch down at selected</button>
+      <button id="move-sel" title="only the MoveIt move, no descent">Move above selected</button>
+    </div>
+    <p class="muted">The robot moves for real. Keep the pendant emergency stop within reach. STOP (or Esc) interrupts the run and sends a quick stop to the controller.</p>
+
+    <h2 style="margin-top:14px">Robot</h2>
+    <div class="kv">
+      <span>state</span><span id="k-state">–</span>
+      <span>pose</span><span id="k-pose">–</span>
+      <span>joints</span><span id="k-joints">–</span>
+    </div>
+
+    <h2 style="margin-top:14px">Run logs <span class="muted">(saved in ros2_ws/gui_logs/motion/)</span></h2>
+    <div class="row">
+      <a id="session-link" href="#" target="_blank">session log</a>
+      <button id="refresh-logs">refresh list</button>
+    </div>
+    <div id="loglist" class="muted"></div>
+  </section>
+
+  <section class="card logcard">
+    <div class="row" style="margin-top:0">
+      <h2 style="margin:0">Live log</h2>
+      <label><input type="checkbox" class="lv" value="INFO" checked> info</label>
+      <label><input type="checkbox" class="lv" value="WARN" checked> warn</label>
+      <label><input type="checkbox" class="lv" value="ERROR" checked> error</label>
+      <input type="text" id="filter" placeholder="filter text or source (e.g. move_group)" style="flex:1; min-width:160px">
+      <label><input type="checkbox" id="follow" checked> follow</label>
+      <button id="clear">clear view</button>
+      <button id="copy">copy shown</button>
+    </div>
+    <div class="row" style="margin-top:0">
+      <input type="text" id="note" placeholder="add a note to the log (e.g. 'wrist touched the table here')" style="flex:1">
+      <button id="addnote">add note</button>
+    </div>
+    <div id="log"></div>
+    <div id="summary"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const DIRS = ['+x', '-x', '+y', '-y', 'down'];
+let rows = [], selected = 0, lines = [], status = {}, runProblems = [], lastId = 0, collecting = false;
+
+// ---------- pattern editor ----------
+function save() { localStorage.setItem('m1013_motion', JSON.stringify({rows, repeat: $('repeat').value,
+  level: $('level').checked, stopnc: $('stopnc').checked, vel: $('vel').value})); }
+function render() {
+  const tb = $('rows'); tb.innerHTML = '';
+  rows.forEach((r, i) => {
+    const tr = document.createElement('tr'); if (i === selected) tr.className = 'sel';
+    tr.innerHTML = `<td><input type="radio" name="sel" ${i === selected ? 'checked' : ''}></td><td>${i + 1}</td>` +
+      [0, 1, 2].map(k => `<td><input type="number" step="1" data-k="${k}" value="${r[0][k]}"></td>`).join('') +
+      `<td><select>${DIRS.map(d => `<option ${d === r[1] ? 'selected' : ''}>${d}</option>`).join('')}</select></td>` +
+      `<td><input type="number" step="10" min="0" data-k="d" value="${r[2]}"></td>` +
+      `<td><button data-a="up" title="up">↑</button><button data-a="down" title="down">↓</button><button data-a="del" title="remove">✕</button></td>`;
+    tr.querySelector('input[type=radio]').onchange = () => { selected = i; render(); };
+    tr.onclick = e => { if (e.target.tagName === 'TD') { selected = i; render(); } };
+    tr.querySelectorAll('input[type=number]').forEach(inp => inp.onchange = () => {
+      const v = parseFloat(inp.value); if (isNaN(v)) return;
+      if (inp.dataset.k === 'd') r[2] = v; else r[0][+inp.dataset.k] = v; save(); });
+    tr.querySelector('select').onchange = e => { r[1] = e.target.value; save(); };
+    tr.querySelectorAll('button').forEach(b => b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === 'del') { rows.splice(i, 1); selected = Math.min(selected, rows.length - 1); }
+      if (a === 'up' && i > 0) { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; selected = i - 1; }
+      if (a === 'down' && i < rows.length - 1) { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; selected = i + 1; }
+      save(); render(); });
+    tb.appendChild(tr);
+  });
+}
+async function loadDefaults(ask) {
+  if (ask && rows.length && !confirm('Replace the points on the page with PATTERN from brick_pattern.py?')) return;
+  const d = await (await fetch('/api/defaults')).json();
+  if (d.error) alert(d.error);
+  rows = d.pattern; selected = 0; $('repeat').value = d.repeat; $('level').checked = d.keep_tool_level;
+  $('stopnc').checked = d.stop_if_no_contact; save(); render();
+}
+$('add').onclick = () => { const last = rows[rows.length - 1]; rows.push(last ? JSON.parse(JSON.stringify(last)) : [[400, 0, 500], '-x', 0]);
+  selected = rows.length - 1; save(); render(); };
+$('addpose').onclick = () => { if (!status.pose) return alert('No pose from the robot yet.');
+  rows.push([status.pose.slice(0, 3), rows.length ? rows[rows.length - 1][1] : '-x', 0]); selected = rows.length - 1; save(); render(); };
+$('defaults').onclick = () => loadDefaults(true);
+['repeat', 'level', 'stopnc', 'vel'].forEach(id => $(id).onchange = save);
+
+// ---------- run / stop ----------
+async function run(pattern, name, repeat) {
+  if (!pattern.length) return alert('No points.');
+  const txt = pattern.map((p, i) => `${i + 1}: (${p[0].join(', ')}) ${p[1]}, descent ${p[2]} mm`).join('\n');
+  if (!confirm(`Run "${name}" on the robot?\n\n${txt}\n\nrepeat ${repeat}`)) return;
+  const job = {name, pattern, repeat, keep_tool_level: $('level').checked, stop_if_no_contact: $('stopnc').checked,
+               velocity_scaling: $('vel').value};
+  const r = await fetch('/api/run', {method: 'POST', body: JSON.stringify(job)});
+  const j = await r.json(); if (!r.ok || !j.ok) alert('Not started: ' + (j.error || r.status));
+}
+$('run-all').onclick = () => run(rows, 'pattern', +$('repeat').value || 1);
+$('run-sel').onclick = () => rows[selected] && run([rows[selected]], `touch_down_point_${selected + 1}`, 1);
+$('move-sel').onclick = () => rows[selected] && run([[rows[selected][0], rows[selected][1], 0]], `move_point_${selected + 1}`, 1);
+const stop = () => fetch('/api/stop', {method: 'POST', body: '{}'});
+$('stop').onclick = stop;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); });
+
+// ---------- log ----------
+function shown(e) {
+  const lv = [...document.querySelectorAll('.lv:checked')].map(c => c.value);
+  const lvl = e.lvl === 'FATAL' ? 'ERROR' : (e.lvl === 'DEBUG' ? 'INFO' : e.lvl);
+  if (!lv.includes(lvl)) return false;
+  const f = $('filter').value.toLowerCase();
+  return !f || e.msg.toLowerCase().includes(f) || e.src.toLowerCase().includes(f);
+}
+const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+function lineHtml(e) { return `<div class="l ${e.lvl}"><span class="t">${e.t}</span> ${e.lvl.padEnd(5)} <span class="s">[${esc(e.src)}]</span> ${esc(e.msg)}</div>`; }
+function redraw() { $('log').innerHTML = lines.filter(shown).map(lineHtml).join(''); if ($('follow').checked) $('log').scrollTop = 1e9; }
+function addLine(e) {
+  if (e.id <= lastId) return;   // already shown (history and live stream overlap)
+  lastId = e.id;
+  lines.push(e); if (lines.length > 5000) lines.shift();
+  if (e.src === 'panel' && /^Run ".*" started/.test(e.msg)) { collecting = true; runProblems = []; $('summary').innerHTML = ''; }
+  if (collecting && ['WARN', 'ERROR', 'FATAL'].includes(e.lvl)) {
+    runProblems.push(e);
+    $('summary').innerHTML = `<b>${runProblems.length} warning(s)/error(s) in this run:</b>` +
+      runProblems.slice(-30).map(p => `<div class="${p.lvl}">${p.t} [${esc(p.src)}] ${esc(p.msg)}</div>`).join('');
+  }
+  if (e.src === 'panel' && /^Run ".*" (finished|a step|bad|the motion|stopped|ended|killed)/.test(e.msg)) collecting = false;
+  if (shown(e)) { $('log').insertAdjacentHTML('beforeend', lineHtml(e)); if ($('follow').checked) $('log').scrollTop = 1e9; }
+}
+document.querySelectorAll('.lv').forEach(c => c.onchange = redraw);
+$('filter').oninput = redraw;
+$('clear').onclick = () => { lines = []; redraw(); };
+$('copy').onclick = () => navigator.clipboard.writeText(lines.filter(shown).map(e => `${e.t} ${e.lvl} [${e.src}] ${e.msg}`).join('\n'));
+$('addnote').onclick = () => { const t = $('note').value.trim(); if (t) fetch('/api/note', {method: 'POST', body: JSON.stringify({text: t})}); $('note').value = ''; };
+$('note').onkeydown = e => { if (e.key === 'Enter') $('addnote').onclick(); };
+
+function connect() {
+  const es = new EventSource('/events');
+  es.onmessage = m => addLine(JSON.parse(m.data));
+  es.onerror = () => { es.close(); setTimeout(connect, 2000); };
+}
+
+// ---------- status ----------
+async function refreshLogs() {
+  const files = await (await fetch('/api/logs')).json();
+  $('loglist').innerHTML = files.filter(f => f.startsWith('run_')).slice(0, 15)
+    .map(f => `<div><a href="/logs/${f}" target="_blank">${f}</a></div>`).join('') || 'no runs yet';
+}
+$('refresh-logs').onclick = refreshLogs;
+function pill(id, text, cls) { $(id).textContent = text; $(id).className = 'pill ' + (cls || ''); }
+let wasRunning = false;
+async function poll() {
+  try {
+    status = await (await fetch('/api/status')).json();
+    pill('p-ros', status.ros ? 'ROS ok' : 'no ROS', status.ros ? 'ok' : 'warn');
+    const sn = status.state_name || 'unknown';
+    pill('p-state', 'robot ' + sn, sn === 'STANDBY' ? 'ok' : (sn === 'MOVING' ? '' : 'err'));
+    pill('p-run', status.running ? `running "${status.name}" ${status.elapsed}s` : 'idle', status.running ? 'warn' : '');
+    if (status.last) pill('p-last', `last: ${status.last.name} → ${status.last.meaning}`, status.last.code === 0 ? 'ok' : 'err');
+    $('k-state').textContent = sn + (status.data_age != null && status.data_age > 2 ? `  (joint data ${status.data_age}s old!)` : '');
+    $('k-pose').textContent = status.pose ? status.pose.join('  ') + '   (x y z mm, rx ry rz deg)' : '–';
+    $('k-joints').textContent = status.joints ? status.joints.join('  ') + '   (deg)' : '–';
+    $('velnote').textContent = `max ${status.max_velocity}; empty = robot_config.py`;
+    $('session-link').href = '/logs/' + status.session_log;
+    ['run-all', 'run-sel', 'move-sel'].forEach(id => $(id).disabled = !!status.running);
+    if (wasRunning && !status.running) refreshLogs();
+    wasRunning = status.running;
+  } catch (e) { pill('p-ros', 'panel offline', 'err'); }
+}
+
+(async () => {
+  const s = JSON.parse(localStorage.getItem('m1013_motion') || 'null');
+  if (s && s.rows && s.rows.length) { rows = s.rows; $('repeat').value = s.repeat; $('level').checked = s.level;
+    $('stopnc').checked = s.stopnc; $('vel').value = s.vel || ''; render(); } else await loadDefaults(false);
+  (await (await fetch('/api/history')).json()).forEach(addLine);
+  connect(); poll(); setInterval(poll, 1000); refreshLogs();
+})();
+</script>
+</body>
+</html>
