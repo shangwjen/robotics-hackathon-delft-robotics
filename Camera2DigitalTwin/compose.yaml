@@ -19,6 +19,7 @@ services:
       - "${TWIN_DEMO_BRICKS:-4}"
     ports:
       - "127.0.0.1:${TWIN_WEB_PORT:-8092}:8092"
+      - "127.0.0.1:${TWIN_OPERATOR_PORT:-8099}:8099"
     volumes:
       - ./config.json:/repo/Camera2DigitalTwin/config.json:ro
       - ./data:/repo/Camera2DigitalTwin/data:ro

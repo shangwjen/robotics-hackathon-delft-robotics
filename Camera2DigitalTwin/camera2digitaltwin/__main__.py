@@ -2,6 +2,7 @@
 
 import argparse
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -250,8 +251,18 @@ class Monitor:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def __init__(self, *args, monitor, **kwargs):
+    PAGES = {
+        "/dashboard": ("index.html", "text/html; charset=utf-8"),
+        "/operator": ("operator.html", "text/html; charset=utf-8"),
+        "/markers.html": ("markers.html", "text/html; charset=utf-8"),
+        "/overlay.js": ("overlay.js", "text/javascript; charset=utf-8"),
+        "/operator.js": ("operator.js", "text/javascript; charset=utf-8"),
+        "/operator.css": ("operator.css", "text/css; charset=utf-8"),
+    }
+
+    def __init__(self, *args, monitor, operator=False, **kwargs):
         self.monitor = monitor
+        self.operator = operator
         super().__init__(*args, **kwargs)
 
     def send_body(self, body, content_type, code=200):
@@ -269,12 +280,10 @@ class Handler(BaseHTTPRequestHandler):
         request = urlsplit(self.path)
         path = request.path
         query = parse_qs(request.query)
-        if path in ("/", "/markers.html"):
-            file = APP_ROOT / "web" / ("index.html" if path == "/" else "markers.html")
-            return self.send_body(file.read_bytes(), "text/html; charset=utf-8")
-        if path == "/overlay.js":
-            return self.send_body((APP_ROOT / "web" / "overlay.js").read_bytes(),
-                                  "text/javascript; charset=utf-8")
+        page = ("/operator" if self.operator else "/dashboard") if path == "/" else path
+        if page in self.PAGES:
+            filename, content_type = self.PAGES[page]
+            return self.send_body((APP_ROOT / "web" / filename).read_bytes(), content_type)
         if path == "/api/status":
             return self.send_json(self.monitor.status())
         if path == "/api/placement-status":
@@ -351,6 +360,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--http-port", type=int, default=8092)
+    parser.add_argument("--operator-port", type=int, default=8099, help="Guided dashboard port (0 disables the second listener)")
     parser.add_argument("--mode", choices=("live", "demo", "replay"), default="live")
     parser.add_argument("--ip", default=os.environ.get("IFM3D_IP", "169.254.139.12"))
     parser.add_argument("--camera-port", default="port1")
@@ -364,10 +374,19 @@ def main():
         args.interval = 0.2 if args.mode == "live" else 0.5
     if not 0.1 <= args.interval <= 10 or args.demo_bricks < 0:
         parser.error("interval must be 0.1 to 10 seconds and demo brick count must be nonnegative")
+    if not 0 <= args.operator_port <= 65535 or (args.operator_port and args.operator_port == args.http_port):
+        parser.error("operator port must be 0 or a valid port different from the dashboard port")
     settings = load_config(args.config)
     monitor = Monitor(args, load_plan(settings), settings)
     worker = threading.Thread(target=monitor.run, name="camera-monitor", daemon=True)
-    with ThreadingHTTPServer((args.host, args.http_port), partial(Handler, monitor=monitor)) as server:
+    with ExitStack() as servers:
+        server = servers.enter_context(ThreadingHTTPServer((args.host, args.http_port), partial(Handler, monitor=monitor)))
+        operator = None
+        if args.operator_port:
+            operator = servers.enter_context(ThreadingHTTPServer((args.host, args.operator_port),
+                                                                 partial(Handler, monitor=monitor, operator=True)))
+            threading.Thread(target=operator.serve_forever, name="operator-dashboard", daemon=True).start()
+            print(f"Operator UI | http://localhost:{args.operator_port}", flush=True)
         worker.start()
         print(f"Camera2DigitalTwin | {args.mode} | http://localhost:{args.http_port}", flush=True)
         try:
@@ -376,6 +395,8 @@ def main():
             pass
         finally:
             monitor.stop.set()
+            if operator is not None:
+                operator.shutdown()
             worker.join(timeout=4)
 
 

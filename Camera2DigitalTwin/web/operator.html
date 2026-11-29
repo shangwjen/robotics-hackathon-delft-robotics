@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f7f7">
+  <title>Brick laying · Camera2DigitalTwin</title>
+  <link rel="stylesheet" href="/operator.css">
+  <script src="/operator.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="#welcome"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Camera2DigitalTwin<small>Brick laying workspace</small></span></a>
+      <nav aria-label="Operator pages">
+        <a href="#welcome" data-page="welcome">Welcome</a>
+        <a href="#calibration" data-page="calibration">Calibration</a>
+        <a href="#overview" data-page="overview">Overview</a>
+      </nav>
+      <a class="classic" href="/dashboard">Classic dashboard <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main class="wrap" id="main">
+    <div class="connection"><span id="sourceName">Camera source</span><span class="signal" id="sourceState" data-tone="idle">Connecting</span><span id="cameraPorts"></span></div>
+    <p id="message" class="notice" role="status" hidden></p>
+
+    <section id="welcome" class="page" aria-labelledby="welcomeTitle">
+      <div class="hero">
+        <div class="hero-copy">
+          <h1 id="welcomeTitle" tabindex="-1">Brick laying<br>workspace</h1>
+          <p>Calibrate the fixed depth camera to the trial bed, verify which bricks are laid, and see the next slot in the sequence.</p>
+          <div class="actions"><a class="button primary" href="#calibration"><span id="welcomeActionLabel">Start calibration</span><span aria-hidden="true">→</span></a><a class="button secondary" href="#overview">Open overview</a></div>
+        </div>
+        <div class="hero-plan">
+          <div class="panel-head"><div><h2>Trial bed</h2><span class="muted" id="welcomeSize">Loading plan</span></div><span id="welcomeFit" class="tag" data-tone="idle">Calibration pending</span></div>
+          <div class="drawing sample-drawing"><div class="bed" id="welcomePlan" aria-hidden="true"></div><span class="axis axis-y">Y</span><span class="axis axis-x">X</span></div>
+        </div>
+      </div>
+      <div class="welcome-steps" aria-label="Workflow">
+        <article><span class="step-icon" aria-hidden="true">1</span><div><h2>Prepare the bed</h2><p>Keep the fixed camera still and place a few reference bricks in known slots.</p></div></article>
+        <article><span class="step-icon" aria-hidden="true">2</span><div><h2>Link the references</h2><p>Match the brick tops in a depth capture to their slots in the plan.</p></div></article>
+        <article><span class="step-icon" aria-hidden="true">3</span><div><h2>Check the layout</h2><p>Compare the measured layout and follow the laying sequence.</p></div></article>
+      </div>
+    </section>
+
+    <section id="calibration" class="page" aria-labelledby="calibrationTitle" hidden>
+      <div class="page-head"><div><h1 id="calibrationTitle" tabindex="-1">Calibrate the bed</h1><p>Match physical brick tops to their planned positions.</p></div><button id="resetCalibration" type="button" hidden>Reset calibration</button></div>
+      <ol class="stepper" aria-label="Calibration steps">
+        <li><button type="button" data-step="0"><span>1</span> Prepare</button></li>
+        <li><button type="button" data-step="1"><span>2</span> Capture</button></li>
+        <li><button type="button" data-step="2"><span>3</span> Link bricks</button></li>
+        <li><button type="button" data-step="3"><span>4</span> Review fit</button></li>
+      </ol>
+      <section class="panel guide" data-stage="0" aria-labelledby="prepareTitle">
+        <h2 id="prepareTitle">Prepare the work area</h2>
+        <ul class="checklist"><li>Place reference bricks in the slots they occupy in the plan.</li><li>Use three well-spaced bricks if available. One is enough to start, and you can link more than three.</li><li>Keep the camera fixed and leave some bedding visible between the bricks.</li></ul>
+        <div class="actions"><button type="button" class="primary" data-step="1">Continue to capture <span aria-hidden="true">→</span></button></div>
+      </section>
+      <section data-stage="1" class="panel guide" aria-labelledby="captureTitle" hidden>
+        <div class="panel-head"><div><h2 id="captureTitle">Freeze a depth frame</h2><p>Wait until the reference bricks are still and their tops are visible.</p></div><button type="button" class="primary" id="captureReferences">Capture depth</button></div>
+        <div class="depth capture-depth"><img id="captureLive" alt="Live depth map" hidden><p id="captureLiveNote">Waiting for depth frames</p></div>
+        <div class="actions"><button type="button" data-step="0">Back</button><button type="button" data-step="2">Use current capture <span aria-hidden="true">→</span></button></div>
+      </section>
+      <div data-stage="2" hidden>
+        <div class="split">
+          <section class="panel" aria-labelledby="linkDepthTitle">
+            <div class="panel-head"><div><h2 id="linkDepthTitle">Depth capture</h2><span class="muted" id="linkFrame"></span></div><button type="button" id="recapture">Capture again</button></div>
+            <p class="instruction" id="pickHint">Select the matching slot on the right.</p>
+            <div class="depth link-depth"><div class="pick-image"><img id="referenceImage" alt="Frozen depth map. Use arrow keys to move the marker and Enter to link the selected slot." aria-describedby="pickHint" hidden><div id="depthDots" aria-hidden="true"></div><span class="keyboard-cross" aria-hidden="true"></span></div><p id="referenceNote">Loading depth capture</p></div>
+          </section>
+          <section class="panel" aria-labelledby="linkPlanTitle">
+            <div class="panel-head"><div><h2 id="linkPlanTitle">Planned slots</h2><span class="muted" id="referenceCount"></span></div></div>
+            <p class="instruction">Select a slot, then mark its physical brick top in the depth image.</p>
+            <div class="drawing"><div class="bed" id="referencePlan" aria-label="Select a reference slot"></div><span class="axis axis-y">Y</span><span class="axis axis-x">X</span></div>
+            <div id="references" class="references" aria-label="Linked references"></div>
+          </section>
+        </div>
+        <div class="actions stage-actions"><button type="button" data-step="1">Back to capture</button><button type="button" class="primary" data-step="3">Review references <span aria-hidden="true">→</span></button></div>
+      </div>
+      <section class="panel guide" data-stage="3" aria-labelledby="fitTitle" hidden>
+        <h2 id="fitTitle">Review references</h2>
+        <p id="fitDescription">The fit sets the position of the trial bed using your linked brick tops.</p>
+        <div id="fitDetails" class="fit-details"></div>
+        <div class="actions"><button type="button" data-step="2" id="backToLinks">Back to links</button><button type="button" class="primary" id="applyFit">Calibrate bed</button><a href="#overview" class="button primary" id="afterFit" hidden>Open overview <span aria-hidden="true">→</span></a></div>
+      </section>
+    </section>
+
+    <section id="overview" class="page" aria-labelledby="overviewTitle" hidden>
+      <div class="page-head"><div><h1 id="overviewTitle" tabindex="-1">Layout overview</h1><p>Evaluate the latest depth frame against the planned layout.</p></div><div class="actions"><a href="#calibration" class="button" id="overviewCalibrate">Calibration</a><button type="button" class="primary" id="evaluate">Capture &amp; evaluate</button></div></div>
+      <div class="metrics" aria-label="Layout summary">
+        <article><span>Depth verified</span><strong id="verified">—</strong><small id="verifiedDetail">Awaiting evaluation</small></article>
+        <article class="next-metric" id="nextCard" data-tone="idle"><span>Next up</span><strong id="nextSlot">—</strong><small id="nextDetail">Awaiting evaluation</small></article>
+        <article><span>In progress</span><strong id="activeSlot">—</strong><small id="activeDetail">No active slot</small></article>
+      </div>
+      <div class="split">
+        <section class="panel" aria-labelledby="overviewDepthTitle">
+          <div class="panel-head"><div><h2 id="overviewDepthTitle">Depth map</h2><span class="muted" id="overviewFrame">Live camera</span></div><button type="button" id="toggleFrame" hidden>Show live</button></div>
+          <div class="depth"><img id="overviewImage" alt="Camera depth map" hidden><p id="overviewDepthNote">Waiting for depth frames</p></div>
+          <p class="depth-key"><span>Near</span><i aria-hidden="true"></i><span>Far</span></p>
+        </section>
+        <section class="panel" aria-labelledby="overviewPlanTitle">
+          <div class="panel-head"><div><h2 id="overviewPlanTitle">Layout schematic</h2><span class="muted" id="planSize"></span></div><span class="tag" id="layoutState" data-tone="idle">Awaiting evaluation</span></div>
+          <div class="drawing"><div class="bed" id="overviewPlan" aria-label="Layout slots in top view"></div><span class="axis axis-y">Y</span><span class="axis axis-x">X</span></div>
+          <ul class="legend" aria-label="Depth result colors"><li data-tone="good">Placed</li><li data-tone="idle">Empty</li><li data-tone="review">Needs review</li><li data-tone="alert">Obstructed</li><li data-tone="loose">Unassigned</li></ul>
+        </section>
+      </div>
+      <section class="panel sequence" aria-labelledby="sequenceTitle">
+        <div class="panel-head"><div><h2 id="sequenceTitle">Laying sequence</h2><span class="muted" id="sequenceHint">Slots in planned order</span></div></div>
+        <ol id="sequenceList"></ol>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="resetDialog" aria-labelledby="resetTitle">
+    <form method="dialog"><button class="close" value="cancel" aria-label="Close">×</button><h2 id="resetTitle">Reset the bed calibration?</h2><p>This clears the saved bed fit and current layout check. You’ll return to linking reference bricks on the current depth capture, or to capture if a frame is needed.</p><div class="actions"><button value="cancel" autofocus>Keep calibration</button><button type="button" class="danger" id="confirmReset">Reset and recalibrate</button></div><p id="resetMessage" role="status" hidden></p></form>
+  </dialog>
+  <dialog id="slotDialog" aria-labelledby="slotTitle">
+    <form method="dialog"><button class="close" aria-label="Close">×</button><h2 id="slotTitle">Slot details</h2><dl id="slotDetails"></dl><button>Close details</button></form>
+  </dialog>
+</body>
+</html>

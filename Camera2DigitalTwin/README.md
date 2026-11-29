@@ -16,6 +16,14 @@ Live mode defaults to VPU `169.254.139.12`, **`port3` for RGB** and **`port1` fo
 
 Override the VPU with `IFM3D_IP`, the depth port with `TWIN_CAMERA_PORT`, or the RGB port with `TWIN_RGB_PORT` (use `off` for a depth-only setup). For an offline check, put a Brick Vision capture with organized `xyz`, `amplitude`, and `confidence` arrays into `data/captures/` and run `TWIN_MODE=replay docker compose up`.
 
+## Guided operator dashboard
+
+Open [http://127.0.0.1:8099/](http://127.0.0.1:8099/) for the guided UI. It runs in the same container and uses the same camera, captures, calibration and scheduler as the classic dashboard on port 8092. Both interfaces link to each other. **Welcome**, **Calibration** and **Overview** are available from the header. Set `TWIN_OPERATOR_PORT` to change the published operator port in Compose.
+
+1. In **Calibration**, prepare the bed, capture the depth frame, click each planned reference slot, then mark the center of its physical brick top in the left image. Review your list and choose **Calibrate bed**.
+2. In **Overview**, choose **Capture & evaluate**. The depth image appears on the left, the plan on the right, and the ordered slot statuses below. **Next up** shows the scheduler's next slot, and **In progress** shows its current job when available. Select a slot in either the plan or the sequence to inspect its target and depth result.
+3. To refit the bed, open **Calibration**, choose **Reset calibration**, and confirm. This clears the shared fit and current layout check. The guide stays in Calibration and takes you directly to **Link bricks** on the current capture, or **Capture** when no depth frame is saved.
+
 ## Captures and plane detection
 
 **Capture** freezes the current RGB and depth frames in the container. Use **RGB** and **Depth map** to inspect them.
