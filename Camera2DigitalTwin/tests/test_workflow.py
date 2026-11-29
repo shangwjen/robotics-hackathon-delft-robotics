@@ -8,6 +8,7 @@ import numpy as np
 
 from camera2digitaltwin.__main__ import Monitor
 from camera2digitaltwin.brick_calibration import calibrate_from_tops
+from camera2digitaltwin.observe import measure_slot
 from camera2digitaltwin.plan import APP_ROOT, load_config, load_plan, next_placement
 from camera2digitaltwin.rgb_edges import outlined_slots
 from camera2digitaltwin.scheduler import SlotStatus
@@ -163,16 +164,24 @@ class CaptureWorkflowTests(unittest.TestCase):
         rows, cols = np.indices((26, 86))
         x, y = (cols + 0.5) * 0.005, (rows + 0.5) * 0.005
         first_top = (x > 0.010) & (x < 0.090)
-        second_top = (x > 0.110) & (x < 0.290)
+        second_top = (x > 0.115) & (x < 0.290)
         tops = (first_top | second_top) & (y > 0.010) & (y < 0.090)
         valid = np.ones(tops.shape, dtype=bool)
-        no_joint_returns = ~((x >= 0.090) & (x < 0.110))
+        no_joint_returns = ~((x >= 0.090) & (x < 0.115))
         xyz = np.stack((x, y, tops * 0.08), axis=-1)
 
         for samples in (valid, no_joint_returns):
             results, loose = observe_layout(xyz, samples, slots, 0.02, size_m=(0.40, 0.10))
             self.assertEqual([slot["state"] for slot in results], ["placed", "placed", "empty"])
             self.assertEqual(loose, [])
+
+    def test_joint_returns_at_slot_edges_do_not_reduce_brick_top_support(self):
+        slot = {"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "height_m": 0.08}
+        rows, cols = np.indices((20, 20))
+        x, y = (cols + 0.5) * 0.005, (rows + 0.5) * 0.005
+        top = (x >= 0.015) & (x < 0.085) & (y >= 0.015) & (y < 0.085)
+        points = np.column_stack((x.ravel(), y.ravel(), (0.08 * top).ravel()))
+        self.assertEqual(measure_slot(points, slot, 0.02)["top_support"], 1.0)
 
     def test_shifted_top_is_matched_once_and_joint_spill_does_not_flag_neighbor(self):
         slots = [{"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "kind": "square", "height_m": 0.08},

@@ -15,7 +15,8 @@ from .rgb_geometry import fit_rgb_bed_projection, load_rgb_geometry, map_plane, 
 
 # Leave 10 mm for depth noise and small errors in the fitted bed height.
 MIN_BED_TOLERANCE_M = 0.030
-SLOT_EDGE_MARGIN_M = 0.012
+SLOT_EDGE_MARGIN_M = 0.015
+SLOT_SAMPLE_CELL_M = 0.023
 
 
 def frameshape(frame):
@@ -50,7 +51,7 @@ def measure_slot(points, slot, tolerance):
     xy = points[:, :2]
     selected = ((xy >= lower) & (xy < upper)).all(axis=1)
     size = upper - lower
-    bins = np.maximum(1, np.ceil(size / 0.025).astype(int))
+    bins = np.maximum(1, np.ceil(size / SLOT_SAMPLE_CELL_M).astype(int))
     cells = np.clip(np.floor((xy[selected] - lower) / size * bins).astype(int), 0, bins - 1)
     cell_id = cells[:, 1] * bins[0] + cells[:, 0]
     total = int(bins.prod())
