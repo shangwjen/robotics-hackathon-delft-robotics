@@ -94,6 +94,10 @@
         <article class="next-metric" id="nextCard" data-tone="idle"><span>Next up</span><strong id="nextSlot">—</strong><small id="nextDetail">Awaiting evaluation</small></article>
         <article><span>In progress</span><strong id="activeSlot">—</strong><small id="activeDetail">No active slot</small></article>
       </div>
+      <section class="panel round-panel" id="roundPanel" aria-labelledby="roundTitle" hidden>
+        <div class="panel-head"><div><h2 id="roundTitle">Round features</h2><p id="roundSummary" role="status"></p></div></div>
+        <ul class="round-list" id="roundList"></ul>
+      </section>
       <div class="split">
         <section class="panel" aria-labelledby="overviewDepthTitle">
           <div class="panel-head"><div><h2 id="overviewDepthTitle">Depth map</h2><span class="muted" id="overviewFrame">Live camera</span></div><button type="button" id="toggleFrame" hidden>Show live</button></div>
@@ -103,7 +107,7 @@
         <section class="panel" aria-labelledby="overviewPlanTitle">
           <div class="panel-head"><div><h2 id="overviewPlanTitle">Layout schematic</h2><span class="muted" id="planSize"></span></div><span class="tag" id="layoutState" data-tone="idle">Awaiting evaluation</span></div>
           <div class="drawing"><div class="bed" id="overviewPlan" aria-label="Layout slots in top view"></div><span class="axis axis-y">Y</span><span class="axis axis-x">X</span></div>
-          <ul class="legend" aria-label="Layout status colors"><li data-tone="good">Placed</li><li data-tone="idle">Empty</li><li data-tone="review">Needs review</li><li data-tone="alert">Misplaced / overlapping brick</li><li data-tone="loose">Unassigned</li></ul>
+          <ul class="legend" aria-label="Layout status colors"><li data-tone="good">Placed</li><li data-tone="idle">Empty</li><li data-tone="review">Needs review</li><li data-tone="alert">Misplaced / overlapping brick</li><li data-tone="loose">Unassigned</li><li data-tone="round">Round feature</li><li data-tone="manual">Manual placing needed</li></ul>
         </section>
       </div>
       <section class="panel sequence" aria-labelledby="sequenceTitle">
@@ -118,6 +122,17 @@
   </dialog>
   <dialog id="slotDialog" aria-labelledby="slotTitle">
     <form method="dialog"><button class="close" aria-label="Close">×</button><h2 id="slotTitle">Slot details</h2><dl id="slotDetails"></dl><button>Close details</button></form>
+  </dialog>
+  <dialog id="roundDialog" aria-labelledby="roundDialogTitle">
+    <form method="dialog">
+      <button class="close" value="cancel" aria-label="Close">×</button>
+      <h2 id="roundDialogTitle">Confirm round feature</h2>
+      <p id="roundDialogDetail"></p>
+      <dl><dt>Affected slots</dt><dd id="roundDialogSlots"></dd></dl>
+      <p id="roundDialogEffect"></p>
+      <p id="roundMessage" role="status" hidden></p>
+      <div class="actions"><button value="cancel" autofocus>Cancel</button><button class="primary" type="button" id="confirmRound">Confirm &amp; skip slots</button></div>
+    </form>
   </dialog>
 </body>
 </html>

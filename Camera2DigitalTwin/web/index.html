@@ -70,6 +70,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .in-transit { background: #508ce9; }
 .next-up { background: #8cdbf5; }
 .unassigned { background: #c395e0; }
+.round { background: #ffb158; }
+.manual { background: #81cec9; }
+#roundList { display: grid; gap: 6px; padding: 0; list-style: none; }
+#roundList li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+#roundPanel { margin-top: 14px; padding: 9px 12px; border: 1px solid #526976; border-radius: 5px; }
 #slotSchedule { margin-top: 16px; }
 #slotSchedule summary { cursor: pointer; font-weight: 650; }
 #scheduleMessage, #simulateStep { margin-top: 8px; }
@@ -79,6 +84,8 @@ tbody tr:last-child td { border-bottom: 0; }
 #scheduleSlots [data-state="placed"] { color: #a6e6c8; }
 #scheduleSlots [data-state="misplaced"] { color: #edc493; }
 #scheduleSlots [data-state="blocked"] { color: #f18484; }
+#scheduleSlots [data-state="round_review"] { color: #ffb158; }
+#scheduleSlots [data-state="manual_placing_needed"] { color: #81cec9; }
 dialog { width: min(920px, 92vw); max-height: 90vh; color: #edf3f2; background: #192228; border: 1px solid #4d5c66; border-radius: 8px; padding: 16px; }
 dialog::backdrop { background: #080c10bc; }
 .marker-images { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
@@ -163,8 +170,12 @@ dialog::backdrop { background: #080c10bc; }
         <span><b class="empty"></b>Empty slot</span><span><b class="placed"></b>Depth verified</span>
         <span><b class="obstructed"></b>Misplaced / overlapping brick</span><span><b class="review"></b>Depth inconclusive</span>
         <span><b class="unassigned"></b>Unassigned brick</span>
+        <span><b class="round"></b>Round feature</span><span><b class="manual"></b>Manual placing needed</span>
         <span><b class="selected"></b>Reference slot</span>
       </div>
+      <section id="roundPanel" aria-labelledby="roundTitle" hidden>
+        <h2 id="roundTitle">Round features</h2><p id="roundSummary" role="status" class="muted"></p><ul id="roundList"></ul>
+      </section>
       <details id="slotSchedule" open>
         <summary>Slot schedule</summary>
         <p id="nextPlacement" role="status" hidden></p>
@@ -231,7 +242,8 @@ let referenceCapture = null, referenceKey = "";
 const brickDialog = byId("brickDialog"), brickDepth = byId("brickDepth");
 const slotPopup = byId("slotPopup");
 const slotLabels = {empty: "Empty", next_up: "Next up", in_transit: "In transit", placed: "Placed",
-  misplaced: "Misplaced", blocked: "Overlapping brick", review: "Needs review", unknown: "Unknown"};
+  misplaced: "Misplaced", blocked: "Overlapping brick", review: "Needs review", unknown: "Unknown",
+  round_review: "Review round feature", manual_placing_needed: "Manual placing needed"};
 let openedSlot = null, popupKey = "";
 byId("top").onclick = () => overlay.top();
 byId("reset").onclick = () => overlay.reset();
@@ -321,7 +333,7 @@ brickDepth.onclick = event => {
 };
 byId("clearCalibration").onclick = () => act("/api/calibration/reset");
 byId("fullReset").onclick = () => {
-  if (window.confirm("Clear the bed fit, frozen capture, linked references and schedule? Calibration will start with a new capture.")) {
+  if (window.confirm("Clear the bed fit, frozen capture, linked references, confirmed exclusions and schedule? Calibration will start with a new capture.")) {
     return act("/api/calibration/reset-all");
   }
 };
@@ -501,13 +513,14 @@ function drawLogs(logs) {
   byId("logEmpty").hidden = logs.length > 0;
 }
 
-function drawPlacement(placement) {
+function drawPlacement(placement, manualCount) {
   const line = byId("nextPlacement");
   line.hidden = !placement;
   if (!placement) return;
   let text;
   if (placement.state === "complete") {
-    text = `Layout complete · ${placement.total} slots laid.`;
+    text = manualCount ? `Automatic sequence complete · ${manualCount} slots for manual placing.`
+      : `Layout complete · ${placement.total} slots laid.`;
   } else if (placement.state === "review") {
     text = `Step ${placement.step} of ${placement.total} · Check ${placement.slot_id} before continuing.`;
   } else {
@@ -518,6 +531,37 @@ function drawPlacement(placement) {
   }
   line.dataset.state = placement.state;
   if (line.textContent !== text) line.textContent = text;
+}
+
+function drawRoundObstacles(zones, captureId, activeSlot) {
+  const circles = [...(zones?.pending || []).map(item => ({...item, confirmed: false})),
+    ...(zones?.confirmed || []).map(item => ({...item, confirmed: true}))];
+  byId("roundPanel").hidden = !circles.length;
+  const hint = zones?.pending.length ? "Inspect the outlined features and confirm the affected slots."
+    : "The automatic sequence skips the confirmed slots.";
+  if (byId("roundSummary").textContent !== hint) byId("roundSummary").textContent = hint;
+  const list = byId("roundList"), key = JSON.stringify([circles, busy, activeSlot]);
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.replaceChildren(...circles.map(item => {
+      const row = document.createElement("li"), label = document.createElement("span"), button = document.createElement("button");
+      const name = item.kind === "opening" ? "Round opening" : "Raised round feature";
+      const slots = item.slot_ids.join(", ");
+      label.textContent = `${name} · Ø ${Math.round(item.radius_m * 2000)} mm · ${slots}`;
+      button.type = "button";
+      button.textContent = item.confirmed ? "Remove exclusion" : "Review slots";
+      button.disabled = busy || (!item.confirmed && item.slot_ids.includes(activeSlot));
+      button.onclick = () => {
+        const message = item.confirmed ? `Remove the exclusion at ${slots}? Capture and evaluate again before placing there.`
+          : `Check the ${name.toLowerCase()} on the bed. Confirm to skip ${slots} and mark them for manual placing.`;
+        if (window.confirm(message)) return act("/api/layout/round-obstacles",
+          {id: item.id, capture_id: captureId, confirmed: !item.confirmed});
+      };
+      row.append(label, button);
+      return row;
+    }));
+  }
+  return circles;
 }
 
 function drawSchedule(schedule, demo) {
@@ -653,11 +697,18 @@ function drawStatus(status) {
   }
   const selected = byId("refSlot").value;
   const frozen = showCapture && capture;
+  const exclusionStates = new Map((scheduler?.slots || []).filter(slot => ["round_review", "manual_placing_needed"].includes(slot.status))
+    .map(slot => [slot.id, slot.status]));
+  const manualCount = [...exclusionStates.values()].filter(state => state === "manual_placing_needed").length;
+  const circles = drawRoundObstacles(status.workflow?.round_obstacles, capture?.id, scheduler?.job?.slot_id);
+  const measuredSlots = (evaluation?.slots || []).filter(slot => exclusionStates.get(slot.id) !== "manual_placing_needed");
+  const emptyCount = measuredSlots.filter(slot => slot.state === "empty" && !exclusionStates.has(slot.id)).length;
+  const reviewCount = measuredSlots.filter(slot => !["empty", "placed"].includes(slot.state) || exclusionStates.has(slot.id)).length;
 
   byId("count").textContent = `${evaluation?.placed_count ?? "—"} / ${plan?.slots.length ?? "—"}`;
   byId("countDetail").textContent = evaluation
-    ? `${evaluation.empty_count} empty · ${evaluation.review_count} need review` : "";
-  drawPlacement(scheduler ? scheduler.placement : evaluation?.placement);
+    ? `${emptyCount} empty · ${reviewCount} need review${manualCount ? ` · ${manualCount} manual` : ""}` : "";
+  drawPlacement(scheduler ? scheduler.placement : evaluation?.placement, manualCount);
   drawSchedule(scheduler, status.mode === "demo");
   const depthPort = status.camera_port, rgbPort = status.rgb_port;
   byId("source").textContent = {demo: "Simulation", replay: "Replay", live: "Fixed cameras"}[status.mode] || "—";
@@ -715,9 +766,11 @@ function drawStatus(status) {
   byId("frame").textContent = frozen ? `Capture ${capture.id}` : status.fresh ? `Live ${status.sequence}${rate}` : "";
   drawPreview(status, frozen);
   const unassigned = evaluation?.unassigned_bricks || [];
-  overlay.setScene(plan, evaluation?.slots || [], unassigned);
+  const measured = new Map((evaluation?.slots || []).map(slot => [slot.id, slot.state]));
+  for (const [id, state] of exclusionStates) measured.set(id, state);
+  overlay.setScene(plan, [...measured].map(([id, state]) => ({id, state})), unassigned, circles);
   overlay.setSchedule(scheduler?.slots || []);
-  byId("showObserved").disabled = !evaluation;
+  byId("showObserved").disabled = !evaluation && !circles.length;
   const looseHint = unassigned.length ? ` ${unassigned.length} unassigned ${unassigned.length === 1 ? "brick" : "bricks"}.` : "";
   const rgb = evaluation?.rgb_edges;
   const rgbHint = {checked: ` RGB seams supported ${rgb?.confirmed_count ?? 0} slot(s).`,

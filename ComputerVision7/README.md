@@ -25,7 +25,7 @@ WBA_MODE=live docker compose up       # wrist camera
 WBA_MODE=replay docker compose up     # bundled depth captures
 ```
 
-Live mode uses the configured VPU `169.254.139.12`, wrist depth on `port4`, and wrist RGB on `port2`. Set the heads to **RUN** and make sure the container can reach the VPU. Override these settings with `IFM3D_IP`, `WBA_CAMERA_PORT`, or `WBA_RGB_PORT`. Use `WBA_RGB_PORT=none` for depth only. `WBA_WEB_PORT` changes the browser port, and `WBA_REPLAY` selects a replay path under `data/`.
+Live mode uses the configured VPU `169.254.139.12`, wrist depth on `port1`, and wrist RGB on `port3`. Set the heads to **RUN** and make sure the container can reach the VPU. Override these settings with `IFM3D_IP`, `WBA_CAMERA_PORT`, or `WBA_RGB_PORT`. Use `WBA_RGB_PORT=none` for depth only. `WBA_WEB_PORT` changes the browser port, and `WBA_REPLAY` selects a replay path under `data/`.
 
 Put `calib_wrist.json` and `tcp.json` in `config/` to supply measured robot-coordinate calibration. The app saves captures and results to `data/captures/` and `results/` on the host. The image includes the ifm SDK and OpenCV. The optional YOLO setup below applies to the native Python environment.
 
@@ -47,7 +47,7 @@ cd ComputerVision7
 ./run.sh              # simulated camera: try the whole workflow without hardware
 ./run.sh replay       # recorded frames in data/samples/ (or: ./run.sh replay path/to/file_or_folder)
 ./run.sh live         # the real O3R222 through the VPU (IP and port from config/settings.json)
-./run.sh live 169.254.139.12 port4 port2   # VPU IP, 3D port, 2D port (or none for 3D only)
+./run.sh live 169.254.139.12 port1 port3   # VPU IP, 3D port, 2D port (or none for 3D only)
 ./run.sh test         # module and workflow tests
 ```
 
@@ -117,7 +117,7 @@ Limits: `stages.max_stage1_rotation_deg` (45) and `stages.max_stage2_xy_mm` (60)
 
 ## Camera port, lens and depth check
 
-- The O3R222 3D stream is on **port4** on this VPU. The head's 2D stream is a separate port (port2 here), and it has no depth. The app refuses a port that the VPU reports as 2D.
+- On this VPU, the wrist camera sends 3D depth on **port1** and 2D RGB on **port3**. The app checks that the selected 3D port provides depth.
 - The O3R222 3D field of view is **60° × 45°** (datasheet O3R222-00), and the 2D camera is 128° × 80°. Earlier versions assumed 105° × 78°, which is the O3R225.
 - Live XYZ is converted back to the **head frame**: the port's `extrinsicHeadToUser` is removed, so the point-cloud origin is the camera. The camera's own **radial distance image** (the depth the ifm viewer shows) is grabbed as well. Each result reports the distance straight ahead from both, plus how well |XYZ| matches the depth image. If they disagree by more than 10 mm, the result is flagged.
 
@@ -137,7 +137,7 @@ The page links to the CSV ("capture log"), and it's also served at `/api/capture
 
 ## 2D + 3D fusion
 
-Set both ports on the page: **3D port** (port4 here) and **2D port** (port2 here). Capture then freezes both streams. The 2D stream also delivers the camera's own calibration (`RGB_INFO`: the intrinsic model and `extrinsicOpticToUser`).
+Set **3D port** to `port1` and **2D port** to `port3`. Capture freezes both streams. The 2D stream also delivers the camera's own calibration (`RGB_INFO`, including the intrinsic model and `extrinsicOpticToUser`).
 
 On **Calculate**:
 1. The 3D brick top (plane, centre, yaw) is projected into the 2D image with that calibration. This shows whether the two sensors agree (edge fit in px).

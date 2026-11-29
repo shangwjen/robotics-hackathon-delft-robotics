@@ -5,10 +5,10 @@ Goal: check the app on the real camera, step by step. **The robot is never comma
 ## 0. Setup (once)
 
 1. Connect the Ubuntu laptop to the VPU network. The VPU default is `192.168.0.69`, so give the laptop, for example, `192.168.0.10/24` on that interface. Check with `ping 192.168.0.69`.
-2. Find which VPU port the O3R222 is on (on this VPU the 3D stream is `port4`; the 2D stream of the same head is a separate port). The ifm Vision Assistant shows this, or use `ifm3d dump`.
+2. Confirm the wrist camera streams in ifm Vision Assistant or with `ifm3d dump`. Use `port1` for 3D depth and `port3` for 2D RGB.
 3. Check that the head is in `RUN` state (Vision Assistant, or `ifm3d dump | grep state`).
 4. Note the port's `extrinsicHeadToUser`. **Don't change it after calibrating.**
-5. `./run.sh live <IP> <port>`. On the first run this installs `ifm3dpy`. If pip finds no wheel for your Python, create the venv with a Python version that ifm supports (`PYTHON=python3.10 ./run.sh live`) after deleting `.venv/`.
+5. `./run.sh live <IP> port1 port3`. On the first run this installs `ifm3dpy`. If pip finds no wheel for your Python, create the venv with a Python version that ifm supports (`PYTHON=python3.10 ./run.sh live`) after deleting `.venv/`.
 
 ## 1. Camera and stream (no robot needed)
 

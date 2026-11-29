@@ -181,7 +181,7 @@ class O3RSource(Source):
     kind = 'live'
     BUFFERS = ('XYZ', 'NORM_AMPLITUDE_IMAGE', 'CONFIDENCE_IMAGE', 'RADIAL_DISTANCE_IMAGE')
 
-    def __init__(self, ip, port='port4', model='O3R222', timeout_ms=3000, frame_info=None, undo_extrinsic=True):
+    def __init__(self, ip, port='port1', model='O3R222', timeout_ms=3000, frame_info=None, undo_extrinsic=True):
         self.undo_extrinsic = undo_extrinsic
         self._T_head_user = None
         self.ip, self.port, self.model, self.timeout_ms = ip, port, model, timeout_ms

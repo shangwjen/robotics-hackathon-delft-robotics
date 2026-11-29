@@ -201,6 +201,8 @@ class Monitor:
                 result = capture.evaluation
                 message = (f"Capture {capture.id} · saved calibration · {result['placed_count']} laid"
                            f" · {result['empty_count']} empty · {result['review_count']} need review.")
+                if result["round_obstacles"]:
+                    message += f" Measured {len(result['round_obstacles'])} round feature(s)."
                 if result["rgb_edges"]["status"] == "checked":
                     message += f" RGB seams supported {result['rgb_edges']['confirmed_count']} slots."
             elif action == "simulate":
@@ -226,6 +228,16 @@ class Monitor:
             else:
                 raise LookupError("Unknown capture action.")
             summary = self.workflow.summary()
+        with self.lock:
+            self._log("info", message)
+        return summary
+
+    def round_obstacle_action(self, obstacle_id, capture_id, confirmed):
+        with self.workflow_lock:
+            slots = self.workflow.set_round_obstacle(obstacle_id, capture_id, confirmed)
+            summary = self.workflow.summary()
+        message = (f"Manual placing confirmed at {', '.join(slots)}."
+                   if confirmed else "Round exclusion removed. Capture and evaluate the layout again.")
         with self.lock:
             self._log("info", message)
         return summary
@@ -351,6 +363,15 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get_content_type() != "application/json":
                     return self.send_json({"error": "Full reset requires a JSON request."}, 415)
                 result = self.monitor.capture_action("reset-all")
+            elif path == ["api", "layout", "round-obstacles"]:
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json({"error": "Confirm or remove a round exclusion with a JSON request."}, 415)
+                body = self.read_action_body()
+                obstacle_id, capture_id, confirmed = body.get("id"), body.get("capture_id"), body.get("confirmed")
+                if (not isinstance(obstacle_id, str) or type(confirmed) is not bool
+                        or (confirmed and type(capture_id) is not int)):
+                    raise ValueError("Choose a round feature from the evaluated capture.")
+                result = self.monitor.round_obstacle_action(obstacle_id, capture_id, confirmed)
             elif (len(path) == 4 and path[:2] == ["api", "capture"]
                   and path[3] in ("detect", "calibrate", "evaluate", "locate-marker")):
                 if path[3] == "detect" and self.headers.get_content_type() != "application/json":

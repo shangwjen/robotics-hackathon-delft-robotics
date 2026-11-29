@@ -23,7 +23,13 @@ Open [http://127.0.0.1:8099/](http://127.0.0.1:8099/) for the guided UI. It runs
 1. In **Calibration**, prepare the bed, capture the depth frame, click each planned reference slot, then mark the center of its physical brick top in the left image. Review your list and choose **Calibrate bed**.
 2. In **Overview**, choose **Capture & evaluate**. The depth image appears on the left, the plan on the right, and the ordered slot statuses below. **Next up** shows the scheduler's next slot, and **In progress** shows its current job when available. Select a slot in either the plan or the sequence to inspect its target and depth result.
 3. To refit the bed, open **Calibration**, choose **Reset calibration**, and confirm. This clears the shared fit and current layout check. The guide stays in Calibration and takes you directly to **Link bricks** on the current capture, or **Capture** when no depth frame is saved.
-4. To start over, choose **Reset entire session**. It clears the calibration, frozen capture, linked references, layout check, and scheduler progress. Start calibration again with a fresh capture.
+4. To start over, choose **Reset entire session**. It clears the calibration, frozen capture, linked references, layout check, confirmed round exclusions, and scheduler progress. Start calibration again with a fresh capture.
+
+## Round obstacles
+
+After **Capture & evaluate**, a round raised feature or opening with enough depth around its outline appears as a circle on the schematic. The **Round features** panel lists the affected slots. Select **Review slots**, inspect the physical area, and confirm. Intersecting slots are marked **Manual placing needed** and skipped in the automatic sequence. The scheduler waits for review when it reaches an affected slot.
+
+Round detection checks the outline in the calibrated bed plane separately from the brick matcher. It needs enough valid depth to resolve a circle at least 70 mm across and at least 35 mm above or below the bed. Confirmed exclusions persist for the session. If the feature moves, choose **Remove exclusion** and capture and evaluate again.
 
 ## Captures and plane detection
 
@@ -91,6 +97,8 @@ After **Evaluate layout**, the dashboard shows the next brick and its step in th
 | Placed | Depth confirms the expected footprint or a compatible group of touching bricks. |
 | Misplaced | A recognizable brick is in the wrong slot or does not fit the expected footprint, or the completed placement is missing from the next depth check. |
 | Overlapping brick | A detected brick assigned to another slot extends into this one. |
+| Review round feature | A measured circle intersects this slot and awaits confirmation. |
+| Manual placing needed | An operator confirmed a round exclusion that intersects this slot. |
 
 **Capture → Evaluate layout** checks for bricks and clear bedding. Depth within 30 mm of the fitted plane counts as bedding. The depth check samples inside each slot, leaving a 15 mm margin at each edge for joints and mixed depth returns. Sparse bedding measurements can verify an empty slot when they span the interior. Individually measured brick tops can tolerate up to 22 mm of center error when the brick type, angle, and footprint agree with the slot. The scheduler waits at slots with substantial brick overlap, misplaced bricks, or inconclusive depth. Coarse depth can leave touching bricks indistinguishable, so this check is separate from the future positioning quality score.
 

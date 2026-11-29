@@ -51,6 +51,8 @@ main { padding-bottom: 44px; }
 [data-tone="active"] { --tone-bg: #d2dff5; --tone-ink: #142c57; --tone-line: #4779cc; }
 [data-tone="review"] { --tone-bg: #fff0d6; --tone-ink: #774909; --tone-line: #d4a453; }
 [data-tone="alert"] { --tone-bg: #fce8e3; --tone-ink: #852c29; --tone-line: #dc9a90; }
+[data-tone="round"] { --tone-bg: #ffe5be; --tone-ink: #643804; --tone-line: #af6819; }
+[data-tone="manual"] { --tone-bg: #d8eae9; --tone-ink: #12484e; --tone-line: #528c90; }
 [data-tone="loose"] { --tone-bg: #ede6f5; --tone-ink: #633e80; --tone-line: #aa88c0; }
 .signal, .tag, .notice { color: var(--tone-ink); background: var(--tone-bg); }
 .notice { margin-bottom: 16px; padding: 11px 15px; border-left: 3px solid var(--tone-line); }
@@ -123,6 +125,8 @@ button.bed-slot:not(:disabled):hover { background: var(--tone-bg); box-shadow: i
 .sample-drawing .bed-slot { background: #c6d8f3; color: var(--ink); border-color: #8ca9d6; }
 .sample-drawing .bed-slot:nth-child(3n + 2) { background: var(--tint); }
 .loose-brick { z-index: 2; pointer-events: none; border: 2px solid #8a64a0; background: #a879c857; }
+.round-outline { position: absolute; z-index: 1; pointer-events: none; border: 2px dashed var(--tone-line); border-radius: 50%; }
+.round-outline[data-tone="manual"] { border-style: solid; }
 .legend, .depth-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
 .legend li { display: flex; gap: 5px; align-items: center; }
 .legend li::before { content: ''; height: 10px; width: 10px; background: var(--tone-bg); border: 1px solid var(--tone-line); }
@@ -142,6 +146,10 @@ button.bed-slot:not(:disabled):hover { background: var(--tone-bg); box-shadow: i
 .sequence button .ordinal { display: grid; place-items: center; width: 27px; height: 27px; border: 1px solid var(--tone-line); border-radius: 3px; background: #fff; font-variant-numeric: tabular-nums; font-size: 11px; }
 .sequence button[data-tone="next"] .ordinal, .sequence button[data-tone="active"] .ordinal { color: white; background: var(--accent); border-color: var(--accent); }
 .sequence button small { display: block; color: var(--tone-ink); font-size: 11px; }
+.round-panel { margin-bottom: 15px; }
+.round-list { display: grid; gap: 7px; padding: 0; list-style: none; }
+.round-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--tone-line); background: var(--tone-bg); color: var(--tone-ink); }
+.round-list small { display: block; }
 dialog { position: relative; width: min(480px, calc(100% - 30px)); background: var(--paper); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 26px; box-shadow: 0 12px 50px #142c5735; }
 dialog::backdrop { background: #142c57a8; }
 dialog h2 { padding-right: 22px; }

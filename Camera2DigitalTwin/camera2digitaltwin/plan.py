@@ -86,7 +86,7 @@ def next_placement(slots, observations):
     states = {slot["id"]: slot["state"] for slot in observations}
     for step, slot in enumerate(ordered, start=1):
         state = states.get(slot["id"])
-        if state == "placed":
+        if state in ("placed", "manual_placing_needed"):
             continue
         progress = {"slot_id": slot["id"], "step": step, "total": len(ordered)}
         if state != "empty":

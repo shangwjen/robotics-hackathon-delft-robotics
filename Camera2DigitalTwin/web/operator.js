@@ -5,6 +5,7 @@ const pages = ["welcome", "calibration", "overview"];
 const steps = [...document.querySelectorAll("[data-step]")];
 const resetDialog = byId("resetDialog");
 const slotDialog = byId("slotDialog");
+const roundDialog = byId("roundDialog");
 const referenceImage = byId("referenceImage");
 const cross = document.querySelector(".keyboard-cross");
 const refs = new Map();
@@ -13,11 +14,13 @@ const labels = {
   next_up: ["Next up", "next"], in_transit: ["In transit", "active"],
   review: ["Needs review", "review"], unknown: ["Needs review", "review"],
   blocked: ["Overlapping brick", "alert"], misplaced: ["Misplaced", "alert"],
+  round_review: ["Review round feature", "round"], manual_placing_needed: ["Manual placing needed", "manual"],
 };
 
 let plan, status = {}, step = 0, selected = "", cursor = [0.5, 0.5];
 let page = "", busy = false, generation = 0, notice = null, liveOverview = false;
 let sequenceKey = "", selectedDetail = null;
+let selectedRound = null;
 const beds = new Map();
 const workflow = () => status.workflow || {};
 const capture = () => workflow().capture;
@@ -25,6 +28,8 @@ const hasDepth = () => capture()?.preview_views?.includes("depth");
 const slotName = (id, index) => `Step ${index + 1}, ${id}`;
 const mm = values => values.map(value => `${Math.round(value * 1000)}`).join(" / ");
 const brickName = kind => kind === "square" ? "Square brick" : "Long brick";
+const roundDescription = item => `${item.kind === "opening" ? "Round opening" : "Raised round feature"} · Ø ${Math.round(item.radius_m * 2000)} mm`;
+const roundZones = () => workflow().round_obstacles || {pending: [], confirmed: []};
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -310,6 +315,66 @@ function renderSlot() {
   }
 }
 
+function renderRoundObstacles(zones) {
+  const entries = [...zones.pending.map(item => [item, false]), ...zones.confirmed.map(item => [item, true])];
+  const list = byId("roundList"), bed = byId("overviewPlan");
+  byId("roundPanel").hidden = !entries.length;
+  setText("roundSummary", zones.pending.length ? "Inspect the outlined features and confirm which slots to skip."
+    : "The automatic sequence skips the confirmed slots.");
+  const key = JSON.stringify(entries);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  bed.querySelectorAll(".round-outline").forEach(outline => outline.remove());
+  list.replaceChildren(...entries.map(([item, confirmed]) => {
+    const tone = confirmed ? "manual" : "round";
+    const [x, y] = item.center_xy_m, r = item.radius_m;
+    const outline = node("span", "", "round-outline");
+    placeRectangle(outline, [x - r, y - r, x + r, y + r]);
+    outline.dataset.tone = tone;
+    outline.setAttribute("aria-hidden", "true");
+    bed.append(outline);
+
+    const row = node("li"), label = node("div");
+    row.dataset.tone = tone;
+    label.append(node("strong", roundDescription(item)), node("small", item.slot_ids.join(", ")));
+    const button = node("button", confirmed ? "Remove exclusion" : "Review slots");
+    button.type = "button";
+    button.onclick = () => openRoundDialog(item, confirmed);
+    row.append(label, button);
+    return row;
+  }));
+}
+
+function openRoundDialog(item, removing) {
+  if (busy) return;
+  selectedRound = {item, removing, captureId: capture()?.id};
+  setText("roundDialogTitle", removing ? "Remove round exclusion?" : "Confirm round feature?");
+  const level = `${Math.abs(item.height_mm)} mm ${item.height_mm < 0 ? "below" : "above"} the bedding`;
+  setText("roundDialogDetail", `${roundDescription(item)} · ${level}`);
+  setText("roundDialogSlots", item.slot_ids.join(", "));
+  setText("roundDialogEffect", removing ? "Capture and evaluate again before these slots can return to the sequence."
+    : "Check the physical feature before confirming. The marked slots will be skipped and shown as Manual placing needed.");
+  setText("confirmRound", removing ? "Remove exclusion" : "Confirm & skip slots");
+  byId("roundMessage").hidden = true;
+  roundDialog.showModal();
+  renderRoundDialog();
+}
+
+function renderRoundDialog() {
+  const {item, removing, captureId} = selectedRound;
+  const zones = roundZones();
+  const available = removing ? zones.confirmed : zones.pending;
+  const stale = (!removing && capture()?.id !== captureId) || !available.some(zone => zone.id === item.id);
+  const active = !removing && item.slot_ids.includes(workflow().scheduler?.job?.slot_id);
+  for (const button of roundDialog.querySelectorAll("button")) button.disabled = busy;
+  byId("confirmRound").disabled = busy || stale || active;
+  if (!busy && (stale || active)) {
+    byId("roundMessage").hidden = false;
+    setText("roundMessage", stale ? "The feature changed. Close this review and check the current layout."
+      : "An affected slot has an active job. Finish it before confirming the exclusion.");
+  }
+}
+
 function renderOverview() {
   const frame = capture(), evaluation = frame?.evaluation, schedule = workflow().scheduler;
   const actual = new Map(evaluation?.slots.map(slot => [slot.id, slot.state]));
@@ -317,6 +382,8 @@ function renderOverview() {
   const placement = schedule?.placement;
   const next = schedule?.slots.find(slot => slot.status === "next_up");
   const active = schedule?.job;
+  const zones = roundZones();
+  const manualCount = (schedule?.slots || []).filter(slot => slot.status === "manual_placing_needed").length;
   const showingCapture = hasDepth() && !liveOverview;
   const total = plan?.slots.length;
   byId("evaluate").disabled = busy || !workflow().calibration || !status.can_capture;
@@ -326,17 +393,20 @@ function renderOverview() {
   setText("overviewFrame", showingCapture ? `Capture ${frame.id}${evaluation ? " · evaluated" : ""}` : "Live camera");
   preview("overviewImage", "overviewDepthNote", depthUrl(showingCapture ? frame : null));
   setText("verified", evaluation ? `${evaluation.placed_count} / ${total}` : "—");
-  setText("verifiedDetail", evaluation ? `${evaluation.empty_count} empty · ${evaluation.review_count} need review` : "Awaiting evaluation");
+  const measured = (evaluation?.slots || []).filter(slot => scheduled.get(slot.id)?.status !== "manual_placing_needed");
+  const emptyCount = measured.filter(slot => slot.state === "empty" && scheduled.get(slot.id)?.status !== "round_review").length;
+  const reviewCount = measured.filter(slot => !["empty", "placed"].includes(slot.state) || scheduled.get(slot.id)?.status === "round_review").length;
+  setText("verifiedDetail", evaluation ? `${emptyCount} empty · ${reviewCount} need review${manualCount ? ` · ${manualCount} manual` : ""}` : "Awaiting evaluation");
   const needsReview = placement?.state === "review";
   const complete = placement?.state === "complete";
   byId("nextCard").dataset.tone = next ? "next" : needsReview ? "review" : complete ? "good" : "idle";
   setText("nextSlot", next?.id || (needsReview ? placement.slot_id : complete ? "Complete" : "—"));
   setText("nextDetail", next ? `Step ${next.step} of ${total} · ${brickName(next.brick_type)}`
-    : needsReview ? `Check step ${placement.step} of ${total}` : complete ? "All slots verified" : evaluation ? "No slot ready" : "Awaiting evaluation");
+    : needsReview ? `Check step ${placement.step} of ${total}` : complete ? (manualCount ? `${manualCount} slots for manual placing` : "All slots verified") : evaluation ? "No slot ready" : "Awaiting evaluation");
   setText("activeSlot", active?.slot_id || "—");
   setText("activeDetail", active ? {pick: "Picking", place: "Placing", verify: "Awaiting verification"}[active.phase] || "In progress" : "No active slot");
-  byId("layoutState").dataset.tone = evaluation ? "good" : "idle";
-  setText("layoutState", evaluation ? "Evaluated" : "Awaiting evaluation");
+  byId("layoutState").dataset.tone = zones.pending.length ? "round" : evaluation ? "good" : "idle";
+  setText("layoutState", zones.pending.length ? "Review round features" : evaluation ? "Evaluated" : "Awaiting evaluation");
   setText("sequenceHint", evaluation ? "Select a slot to inspect its depth result and target." : "Evaluate a capture to see slot status.");
   const loose = evaluation?.unassigned_bricks || [];
   const bed = byId("overviewPlan");
@@ -356,7 +426,7 @@ function renderOverview() {
   const order = plan?.placement_sequence || [];
   const states = order.map(id => {
     const state = scheduled.get(id)?.status;
-    const observed = actual.get(id) || "unchecked";
+    const observed = ["round_review", "manual_placing_needed"].includes(state) ? state : actual.get(id) || "unchecked";
     const sequenceState = state === "next_up" || state === "in_transit" ? state : observed;
     return [id, observed, sequenceState];
   });
@@ -378,6 +448,7 @@ function renderOverview() {
       return item;
     }));
   }
+  if (plan) renderRoundObstacles(zones);
   if (slotDialog.open) renderSlot();
 }
 
@@ -389,6 +460,7 @@ function render() {
   renderNotice();
   if (page === "calibration") renderCalibration();
   if (page === "overview") renderOverview();
+  if (roundDialog.open && selectedRound) renderRoundDialog();
   if (page === "welcome") {
     const ready = Boolean(workflow().calibration);
     byId("welcomeFit").dataset.tone = ready ? "good" : "idle";
@@ -423,7 +495,7 @@ function openReset(full) {
   resetDialog.dataset.full = String(full);
   setText("resetTitle", full ? "Reset the entire calibration session?" : "Reset the bed calibration?");
   setText("resetDescription", full
-    ? "This clears the bed fit, frozen capture, linked references, and schedule. Start again with a new depth capture."
+    ? "This clears the bed fit, frozen capture, linked references, confirmed exclusions, and schedule. Start again with a new depth capture."
     : "This clears the bed fit and current layout check. You can link references on the current capture.");
   setText("confirmReset", full ? "Reset entire session" : "Reset and recalibrate");
   byId("resetMessage").hidden = true;
@@ -443,6 +515,17 @@ byId("confirmReset").onclick = () => {
 };
 resetDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
 resetDialog.querySelector("form").onsubmit = event => { if (busy) event.preventDefault(); };
+byId("confirmRound").onclick = () => {
+  const {item, removing, captureId} = selectedRound;
+  return action("/api/layout/round-obstacles", {id: item.id, capture_id: captureId, confirmed: !removing},
+    "Updating round exclusions…", () => {
+      roundDialog.close();
+      setNotice(removing ? "Exclusion removed. Capture and evaluate the layout again."
+        : `Manual placing needed at ${item.slot_ids.join(", ")}.`, "good");
+    }, "roundMessage");
+};
+roundDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+roundDialog.querySelector("form").onsubmit = event => { if (busy) event.preventDefault(); };
 slotDialog.addEventListener("click", event => { if (event.target === slotDialog) slotDialog.close(); });
 byId("evaluate").onclick = () => action("/api/layout/evaluate", {}, "Capturing and checking the layout…", () => {
   liveOverview = false;

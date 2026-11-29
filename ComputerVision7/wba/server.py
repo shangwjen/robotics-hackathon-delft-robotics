@@ -2,7 +2,7 @@
 
     python3 -m wba.server --mode sim                 # simulated O3R222, no hardware
     python3 -m wba.server --mode replay --replay data/samples
-    python3 -m wba.server --mode live --ip 192.168.0.69 --port port4
+    python3 -m wba.server --mode live --ip 169.254.139.12 --port port1 --rgb-port port3
 
 This app NEVER sends a robot command. It shows a proposed correction only.
 """
@@ -696,8 +696,8 @@ def main(argv=None):
     ap.add_argument('--mode', choices=['live', 'replay', 'sim'], default='sim')
     ap.add_argument('--replay', help='.npz file or folder (replay mode)', default='data/samples')
     ap.add_argument('--ip', help='VPU IP (default from settings / $IFM3D_IP)')
-    ap.add_argument('--port', help='VPU port of the O3R222 head, e.g. port4 (the 3D stream)')
-    ap.add_argument('--rgb-port', help='VPU port of the same head\'s 2D stream for 2D + 3D fusion, e.g. port2 '
+    ap.add_argument('--port', help='VPU port of the O3R222 head, e.g. port1 (the 3D stream)')
+    ap.add_argument('--rgb-port', help='VPU port of the same head\'s 2D stream for 2D + 3D fusion, e.g. port3 '
                                        '(default from settings; "none" = 3D only)')
     ap.add_argument('--settings', help='settings.json path')
     ap.add_argument('--bind', help='address to listen on (default 127.0.0.1: this computer only)')

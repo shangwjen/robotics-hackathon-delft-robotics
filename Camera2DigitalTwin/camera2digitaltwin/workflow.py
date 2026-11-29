@@ -14,6 +14,7 @@ from .plan import next_placement
 from .preview import draw_registered_rgb, rgb_image
 from .rgb_edges import outlined_slots
 from .rgb_geometry import RgbBedProjection, load_rgb_geometry
+from .round_obstacles import find_round_obstacles
 from .scheduler import SlotScheduler
 from .slot_observation import observe_layout
 
@@ -138,6 +139,7 @@ class CaptureWorkflow:
         self.plan, self.settings = plan, settings
         self.rgb_geometry = load_rgb_geometry(settings.get("rgb_calibration"))
         self.scheduler = SlotScheduler(plan)
+        self.confirmed_obstacles = {}
         self.capture = None
         self.calibration = None
         self.last_capture_id = 0
@@ -155,6 +157,7 @@ class CaptureWorkflow:
     def freeze(self, frame):
         self.capture = self._new_capture(frame)
         self.scheduler.invalidate_check()
+        self._update_round_exclusions()
 
     def require_capture(self, capture_id):
         if self.capture is None or self.capture.id != capture_id:
@@ -303,6 +306,29 @@ class CaptureWorkflow:
     def evaluate(self, capture_id):
         self._evaluate(self.require_capture(capture_id))
 
+    def _round_obstacles(self, capture):
+        return capture.evaluation.get("round_obstacles", []) if capture and capture.evaluation else []
+
+    def _update_round_exclusions(self):
+        manual = {slot_id for obstacle in self.confirmed_obstacles.values() for slot_id in obstacle["slot_ids"]}
+        review = {slot_id for obstacle in self._round_obstacles(self.capture) for slot_id in obstacle["slot_ids"]}
+        self.scheduler.set_round_exclusions(manual, review)
+
+    def set_round_obstacle(self, obstacle_id, capture_id, confirmed):
+        if confirmed:
+            capture = self.require_capture(capture_id)
+            obstacle = next((item for item in self._round_obstacles(capture) if item["id"] == obstacle_id), None)
+            if obstacle is None:
+                raise LookupError("This round feature is unavailable. Evaluate a fresh capture.")
+            job = self.scheduler.job
+            if job and job.slot.plan["id"] in obstacle["slot_ids"]:
+                raise ValueError("An affected slot has an active job. Finish the job before excluding it.")
+            self.confirmed_obstacles[obstacle_id] = obstacle
+        elif self.confirmed_obstacles.pop(obstacle_id, None) is None:
+            raise LookupError("This round exclusion is no longer active.")
+        self._update_round_exclusions()
+        return obstacle["slot_ids"] if confirmed else []
+
     def _evaluate(self, capture):
         calibration = self.calibration
         if calibration is None:
@@ -322,18 +348,24 @@ class CaptureWorkflow:
                 raise ValueError("The RGB edge marker moved. Reset calibration and capture again.")
         local_xyz = xyz @ calibration.rotation + calibration.offset
         rgb_outlines, rgb_status = self._rgb_outlines(capture, calibration)
-        slots, unassigned = observe_layout(local_xyz, valid, self.plan["slots"], self.settings["height_tolerance_m"],
-                                           size_m=self.plan["size_m"], rgb_outlines=rgb_outlines)
+        tolerance = self.settings["height_tolerance_m"]
+        planned, size = self.plan["slots"], self.plan["size_m"]
+        round_obstacles, round_pixels = find_round_obstacles(local_xyz, valid, planned, size, tolerance)
+        for index, obstacle in enumerate(round_obstacles, start=1):
+            obstacle["id"] = f"{capture.id}-{index}"
+        slots, unassigned = observe_layout(local_xyz, valid & ~round_pixels, planned, tolerance,
+                                           size_m=size, rgb_outlines=rgb_outlines)
         capture.evaluation = {"slots": slots, "placed_count": sum(slot["state"] == "placed" for slot in slots),
                               "empty_count": sum(slot["state"] == "empty" for slot in slots),
                               "review_count": sum(slot["state"] not in ("empty", "placed") for slot in slots),
                               "placement": next_placement(self.plan["slots"], slots),
                               "rgb_edges": {"status": rgb_status,
                                             "confirmed_count": sum(slot.get("evidence") == "shared_rgb" for slot in slots)},
-                              "unassigned_bricks": unassigned}
+                              "unassigned_bricks": unassigned, "round_obstacles": round_obstacles}
         self._registered_preview(capture, slots)
         # The scheduler consumes observations after the depth result is complete.
-        self.scheduler.observe(capture.id, capture.frame.get("depth_frame_id"), slots)
+        round_review = {slot_id for obstacle in round_obstacles for slot_id in obstacle["slot_ids"]}
+        self.scheduler.observe(capture.id, capture.frame.get("depth_frame_id"), slots, round_review=round_review)
 
     def _rgb_outlines(self, capture, calibration):
         if "rgb" not in capture.previews:
@@ -374,12 +406,17 @@ class CaptureWorkflow:
             capture.revision += 1
             capture.encoded = {}
         self.calibration = None
+        self._update_round_exclusions()
 
     def reset_session(self):
         self.scheduler.reset()
         self.capture = self.calibration = None
+        self.confirmed_obstacles.clear()
 
     def summary(self):
+        pending = [item for item in self._round_obstacles(self.capture)
+                   if not self.scheduler.manual_slots.issuperset(item["slot_ids"])]
         return {"capture": self.capture.summary() if self.capture else None,
                 "calibration": self.calibration.details if self.calibration else None,
+                "round_obstacles": {"pending": pending, "confirmed": list(self.confirmed_obstacles.values())},
                 "scheduler": self.scheduler.summary()}

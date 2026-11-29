@@ -22,8 +22,8 @@ DEFAULTS = {
     'camera': {
         'model': 'O3R222',
         'ip': '192.168.0.69',          # VPU address ($IFM3D_IP overrides)
-        'port': 'port4',               # VPU port of the O3R222 3D stream (its 2D stream is a separate port)
-        'rgb_port': 'port2',           # the same head's 2D stream (JPEG + calibration), used for 2D + 3D fusion
+        'port': 'port1',               # VPU port of the O3R222 3D stream (its 2D stream is a separate port)
+        'rgb_port': 'port3',           # the same head's 2D stream (JPEG + calibration), used for 2D + 3D fusion
         'undo_extrinsic': True,        # convert XYZ back to the head frame (origin = camera) using extrinsicHeadToUser
         'timeout_ms': 3000,
         # The XYZ buffer is in the O3R "user" frame: the head frame moved by the port's

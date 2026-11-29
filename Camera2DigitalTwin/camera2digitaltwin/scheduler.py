@@ -14,6 +14,8 @@ class SlotStatus(StrEnum):
     PLACED = "placed"
     MISPLACED = "misplaced"
     BLOCKED = "blocked"
+    ROUND_REVIEW = "round_review"
+    MANUAL_PLACING_NEEDED = "manual_placing_needed"
 
 
 DEPTH_RESULTS = {status.value: status for status in
@@ -61,6 +63,8 @@ class SlotScheduler:
         self.latest_evaluation = 0
         self.last_error = None
         self.acknowledged = set()
+        self.round_review = set()
+        self.manual_slots = set()
 
     def invalidate_check(self):
         self.checked_capture = None
@@ -69,6 +73,8 @@ class SlotScheduler:
     def reset(self):
         self.job = None
         self.acknowledged.clear()
+        self.round_review.clear()
+        self.manual_slots.clear()
         for slot in self.slots.values():
             slot.status, slot.observation = SlotStatus.EMPTY, "unknown"
         self.running = False
@@ -85,12 +91,31 @@ class SlotScheduler:
         self._select_next()
 
     def _first_pending(self, *, skip_active=False):
-        return next((slot for slot in self.slots.values()
-                     if slot.status != SlotStatus.PLACED
+        return next((slot for slot_id, slot in self.slots.items()
+                     if slot_id not in self.manual_slots
+                     and (slot.status != SlotStatus.PLACED or slot_id in self.round_review)
                      and (not skip_active or self.job is None or slot is not self.job.slot)), None)
 
     def _clear_target(self, slot):
-        return self.checked_capture is not None and slot.observation == "empty"
+        slot_id = slot.plan["id"]
+        return (self.checked_capture is not None and slot.observation == "empty"
+                and slot_id not in self.manual_slots and slot_id not in self.round_review)
+
+    def set_round_exclusions(self, manual_slots, review_slots):
+        restored = self.manual_slots - manual_slots
+        self.manual_slots = manual_slots
+        self.round_review = review_slots - manual_slots
+        if restored:
+            self.invalidate_check()
+        else:
+            self._select_next()
+
+    def _reported_status(self, slot_id, slot):
+        if slot_id in self.manual_slots:
+            return SlotStatus.MANUAL_PLACING_NEEDED
+        if slot_id in self.round_review:
+            return SlotStatus.ROUND_REVIEW
+        return slot.status
 
     def _select_next(self):
         for slot in self.slots.values():
@@ -102,11 +127,12 @@ class SlotScheduler:
         if candidate is None and self.job is None:
             self.running = False
 
-    def observe(self, capture_id, depth_frame_id, observations):
+    def observe(self, capture_id, depth_frame_id, observations, *, round_review=()):
         if capture_id <= self.latest_evaluation:
             return
         self.latest_evaluation = capture_id
         self.checked_capture = capture_id
+        self.round_review = set(round_review) - self.manual_slots
         self.last_error = None
         job = self.job
         verifies = (job is not None and job.phase == "verify" and capture_id > job.verify_after
@@ -212,17 +238,17 @@ class SlotScheduler:
               and self._clear_target(self.job.slot)):
             command = self._command(self.job.slot, "place")
         placement = None
+        statuses = {slot_id: self._reported_status(slot_id, slot) for slot_id, slot in self.slots.items()}
         if self.checked_capture is not None and self.job is None:
-            states = [{"id": slot.plan["id"],
-                       "state": slot.status if slot.status in DEPTH_RESULTS and slot.status != SlotStatus.EMPTY
-                       else slot.observation} for slot in self.slots.values()]
+            states = [{"id": slot_id, "state": statuses[slot_id] if statuses[slot_id] not in (SlotStatus.EMPTY, SlotStatus.NEXT_UP)
+                       else slot.observation} for slot_id, slot in self.slots.items()]
             placement = next_placement(self.plan["slots"], states)
         return {"running": self.running, "checked_capture": self.checked_capture, "error": self.last_error,
                 "pending_slot": pending.plan["id"] if pending else None,
                 "next_command": command, "placement": placement,
                 "job": ({"slot_id": self.job.slot.plan["id"], "phase": self.job.phase, "stage": self.job.stage}
                         if self.job else None),
-                "slots": [slot.summary() for slot in self.slots.values()]}
+                "slots": [{**slot.summary(), "status": statuses[slot_id]} for slot_id, slot in self.slots.items()]}
 
     def placement_status(self):
         """The next checked target for observers, without claiming a worker job."""

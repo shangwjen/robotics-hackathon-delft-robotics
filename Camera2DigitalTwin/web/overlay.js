@@ -1,7 +1,7 @@
 "use strict";
 
 const observedOutline = {empty: "#82a6be", pending: "#a1b5e3", review: "#edc493", unknown: "#edc493",
-  misplaced: "#f18484", blocked: "#f18484"};
+  misplaced: "#f18484", blocked: "#f18484", round_review: "#ffb158", manual_placing_needed: "#81cec9"};
 const solidColors = {
   placed: ["#52ce9d", "#368669", "#2a6855"],
   unassigned: ["#c395e0", "#8c63aa", "#694985"],
@@ -19,6 +19,7 @@ class TwinOverlay {
     this.scheduleColors = new Map();
     this.scheduleKey = "";
     this.unassigned = [];
+    this.roundObstacles = [];
     this.showPlan = true;
     this.showObserved = true;
     this.showAxes = true;
@@ -116,9 +117,9 @@ class TwinOverlay {
     this.requestDraw();
   }
 
-  setScene(plan, observed, unassigned = []) {
+  setScene(plan, observed, unassigned = [], roundObstacles = []) {
     const states = new Map(observed.map(slot => [slot.id, slot.state]));
-    const key = JSON.stringify([Array.from(states), unassigned]);
+    const key = JSON.stringify([Array.from(states), unassigned, roundObstacles]);
     if (this.plan === plan && this.stateKey === key) return;
     this.plan = plan;
     this.stateKey = key;
@@ -126,6 +127,7 @@ class TwinOverlay {
     this.steps = new Map((plan?.placement_sequence ?? plan?.slots.map(slot => slot.id) ?? [])
       .map((id, index) => [id, index + 1]));
     this.unassigned = unassigned;
+    this.roundObstacles = roundObstacles;
     this.requestDraw();
   }
 
@@ -319,6 +321,21 @@ class TwinOverlay {
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
+    }
+
+    if (this.showObserved) {
+      for (const item of this.roundObstacles) {
+        const [x, y] = item.center_xy_m, r = item.radius_m;
+        path(Array.from({length: 48}, (_, index) => {
+          const angle = index / 48 * 2 * Math.PI;
+          return [x + r * Math.cos(angle), y + r * Math.sin(angle), 0];
+        }));
+        ctx.strokeStyle = item.confirmed ? "#81cec9" : "#ffb158";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash(item.confirmed ? [] : [5, 4]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
     }
 
     ctx.fillStyle = "#e8dbaf";
