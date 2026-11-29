@@ -223,3 +223,18 @@ class SlotScheduler:
                 "job": ({"slot_id": self.job.slot.plan["id"], "phase": self.job.phase, "stage": self.job.stage}
                         if self.job else None),
                 "slots": [slot.summary() for slot in self.slots.values()]}
+
+    def placement_status(self):
+        """The next checked target for observers, without claiming a worker job."""
+        status = {"frame_id": self.plan["frame_id"], "layout_revision": self.plan["revision"],
+                  "state": "awaiting_evaluation", "target": None}
+        if self.job is not None:
+            return {**status, "state": "job_active", "slot_id": self.job.slot.plan["id"]}
+        placement = self.summary()["placement"]
+        if placement is None:
+            return status
+        status.update({key: placement[key] for key in ("state", "slot_id", "step", "total") if key in placement})
+        if placement["state"] == "ready":
+            slot = self.slots[placement["slot_id"]].plan
+            status["target"] = {**placement_target(slot), "height_m": slot["height_m"], "brick_type": brick_type(slot)}
+        return status

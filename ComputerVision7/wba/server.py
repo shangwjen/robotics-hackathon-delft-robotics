@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from . import __version__, align, camera, campose, config, detect, fusion
+from .status_feed import pickup_status
 from . import transforms as tf
 from . import yolo as yolo_mod
 
@@ -144,6 +145,7 @@ class App:
         self.rgb_source = None
         self.captures = {}
         self.order = []
+        self.pickup_capture_id = None
         self.calib = self.tcp = None
         self.calib_error = self.tcp_error = ''
         self.reload_config()
@@ -153,6 +155,7 @@ class App:
 
     # ---------------------------------------------------------------- config / source
     def reload_config(self):
+        self.pickup_capture_id = None
         try:
             self.calib, self.calib_error = config.load_calibration(config.app_path(self.s['calibration_file'])), ''
         except (config.ConfigError, ValueError, OSError, json.JSONDecodeError) as e:
@@ -174,6 +177,7 @@ class App:
 
     def set_source(self, mode, replay=None, ip=None, port=None, scene=None, rgb_port=None):
         with self.lock:
+            self.pickup_capture_id = None
             if self.source is not None:
                 self.source.close()
             if self.rgb_source is not None:
@@ -241,9 +245,15 @@ class App:
                 cap.pose_entered_at = cap.captured_at
             self.captures[cap.id] = cap
             self.order.append(cap.id)
+            self.pickup_capture_id = cap.id
             while len(self.order) > 30:
                 self.captures.pop(self.order.pop(0), None)
             return cap
+
+    def pickup_status(self):
+        with self.lock:
+            capture = self.captures.get(self.pickup_capture_id)
+            return pickup_status(capture, self.s['stages']['frame_id'])
 
     def get(self, cid):
         cap = self.captures.get(cid)
@@ -548,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'wba/' + __version__
 
     def log_message(self, fmt, *args):
-        if not self.path.startswith(('/api/live', '/api/status')):
+        if not self.path.startswith(('/api/live', '/api/status', '/api/pickup-status')):
             super().log_message(fmt, *args)
 
     def _send(self, code, body, ctype='application/json'):
@@ -566,6 +576,11 @@ class Handler(BaseHTTPRequestHandler):
         if not n:
             return {}
         return json.loads(self.rfile.read(n) or b'{}')
+
+    def _update(self, action, *args):
+        with self.app.lock:
+            result = action(*args)
+        return self._send(200, result)
 
     def do_GET(self):
         self._route('GET')
@@ -589,6 +604,8 @@ class Handler(BaseHTTPRequestHandler):
             p = parts[1:]
             if method == 'GET' and p == ['status']:
                 return self._send(200, a.status())
+            if method == 'GET' and p == ['pickup-status']:
+                return self._send(200, a.pickup_status())
             if method == 'GET' and p == ['live.png']:
                 f = a.source.latest()
                 if f is None:
@@ -623,7 +640,8 @@ class Handler(BaseHTTPRequestHandler):
                 a.source.set_scene(**self._body())
                 return self._send(200, a.source.status())
             if method == 'POST' and p == ['reload-config']:
-                a.reload_config()
+                with a.lock:
+                    a.reload_config()
                 return self._send(200, a.status())
             if method == 'POST' and p == ['capture']:
                 return self._send(200, a.capture_summary(a.capture()))
@@ -634,16 +652,16 @@ class Handler(BaseHTTPRequestHandler):
                 if method == 'GET' and act == '':
                     return self._send(200, a.capture_summary(a.get(cid)))
                 if method == 'POST' and act == 'detect':
-                    return self._send(200, a.detect(cid))
+                    return self._update(a.detect, cid)
                 if method == 'POST' and act == 'pose':
                     b = self._body()
                     if b.get('tf_echo'):
-                        return self._send(200, a.set_pose(cid, tf.parse_tf_echo(b['tf_echo']), 'tf2_echo (ROS) pasted'))
-                    return self._send(200, a.set_pose(cid, b.get('flange_posx'), b.get('pose_source') or 'manual test input'))
+                        return self._update(a.set_pose, cid, tf.parse_tf_echo(b['tf_echo']), 'tf2_echo (ROS) pasted')
+                    return self._update(a.set_pose, cid, b.get('flange_posx'), b.get('pose_source') or 'manual test input')
                 if method == 'POST' and act == 'select':
-                    return self._send(200, a.select(cid, self._body().get('index')))
+                    return self._update(a.select, cid, self._body().get('index'))
                 if method == 'POST' and act == 'correct':
-                    return self._send(200, a.correct(cid))
+                    return self._update(a.correct, cid)
                 if method == 'POST' and act == 'save':
                     b = self._body()
                     return self._send(200, a.save(cid, b.get('tape_height_mm'), b.get('note', '')))

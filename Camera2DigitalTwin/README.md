@@ -86,3 +86,36 @@ After **Evaluate layout**, the dashboard shows the next brick and its step in th
 **Capture → Evaluate layout** updates the observations. The scheduler holds at a blocked, misplaced, or uncertain slot until a later check resolves it. Coarse depth can leave touching bricks indistinguishable, so this check is separate from the future positioning quality score.
 
 The scheduler is standalone. It prepares `pick` and `place` commands in the `trial_bed` frame and keeps its state in memory. In demo mode, **Simulate next step** advances pickup and placement. After simulated placement finishes, capture and evaluate the updated scene to verify the slot and queue the next one.
+
+## Status WebSocket for the Linux robot laptop
+
+Use the combined Compose file to start Camera2DigitalTwin, ComputerVision7, and the read-only status service together. It uses Compose 2.20.3 or later. Stop any standalone copies of those dashboards first to free ports 8092 and 8097. From `Camera2DigitalTwin` in Ubuntu on WSL, set `ROBOT_STATUS_BIND_IP` to the **Windows machine's LAN IPv4 address** and enter a shared token. An unset bind IP publishes the WebSocket on localhost for local testing. [Docker Compose include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/)
+
+```bash
+export ROBOT_STATUS_BIND_IP=192.168.1.20  # replace with the Windows LAN address
+read -rsp 'Shared status token: ' ROBOT_STATUS_TOKEN; echo
+export ROBOT_STATUS_TOKEN
+TWIN_MODE=demo WBA_MODE=sim docker compose -f compose.robot-status.yaml up --build
+```
+
+Use `TWIN_MODE=live WBA_MODE=live` for the cameras. The dashboards are still on `http://127.0.0.1:8092/` and `http://127.0.0.1:8097/` on Windows. In ComputerVision7, **Capture → Detect bricks → Calculate correction** publishes pickup data. In Camera2DigitalTwin, calibrate, then **Capture → Evaluate layout** checks the next placement. The remote endpoint is `ws://192.168.1.20:8098/status`. Allow inbound TCP 8098 from the Linux laptop in Windows Firewall if the connection is blocked. The WebSocket uses plaintext on the local network.
+
+Install `websockets==15.0.1` in your Linux client's Python environment and set the same token as `ROBOT_STATUS_TOKEN`. This example reads snapshots without controlling the robot.
+
+```python
+import json
+import os
+from websockets.sync.client import connect
+
+headers = {"Authorization": "Bearer " + os.environ["ROBOT_STATUS_TOKEN"]}
+with connect("ws://192.168.1.20:8098/status", additional_headers=headers) as socket:
+    for text in socket:
+        status = json.loads(text)
+        print(status["pickup"], status["placement"])
+```
+
+Each JSON snapshot has `type: "status"`, `schema_version: 1`, UTC `sent_at`, and independent `pickup` and `placement` objects. Repeated snapshots refer to the same observation until their `capture_id` or status data changes.
+
+- **`pickup.base_delta`** gives TCP translation in millimetres and an axis-angle rotation vector in degrees, both along robot-base axes. It carries the frame ID, capture-time flange pose, and ComputerVision7's `suitable` flag and warnings. **`pickup.relative_alignment`** carries the camera-only stages when available, with translation in millimetres and roll, pitch and yaw in degrees relative to the captured flange frame. Each stage is relative to that same original flange pose.
+- **`placement.target`** gives the next clear slot's bottom-centre XYZ in metres and yaw, pitch and roll in degrees, plus its height, size and brick type. The placement object includes the slot ID, plan revision and `trial_bed` frame ID. The controller supplies its own transform from `trial_bed` to the robot base. A review, active job or unevaluated layout has a null target.
+- A new wrist capture, a source change or a calibration reload withdraws the previous pickup proposal. Selecting another candidate or changing the capture's pose requires another calculation. Taking a new layout capture withdraws the target until evaluation. The bridge withdraws timed-out proposals or targets based on `measured_at` and reports a disconnected producer as `unavailable`. Set `ROBOT_PICKUP_MAX_AGE_S` and `ROBOT_PLACEMENT_MAX_AGE_S` to override the 120-second defaults. Treat `source` and the proposal's `suitable` fields as status metadata when checking a result on the controller.

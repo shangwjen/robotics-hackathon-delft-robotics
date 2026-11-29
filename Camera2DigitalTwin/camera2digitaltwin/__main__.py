@@ -237,6 +237,17 @@ class Monitor:
         with self.workflow_lock:
             return {**status, "workflow": self.workflow.summary()}
 
+    def placement_status(self):
+        with self.workflow_lock:
+            scheduler = self.workflow.scheduler
+            status = {**scheduler.placement_status(), "source": self.args.mode}
+            capture = self.workflow.capture
+            if capture is not None and capture.id == scheduler.checked_capture and capture.evaluation is not None:
+                return {**status, "capture_id": capture.id, "measured_at": capture.time}
+            if status["state"] != "job_active":
+                status.update(state="awaiting_evaluation", target=None)
+            return status
+
 
 class Handler(BaseHTTPRequestHandler):
     def __init__(self, *args, monitor, **kwargs):
@@ -266,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
                                   "text/javascript; charset=utf-8")
         if path == "/api/status":
             return self.send_json(self.monitor.status())
+        if path == "/api/placement-status":
+            return self.send_json(self.monitor.placement_status())
         if path == "/api/plan":
             return self.send_json(self.monitor.plan)
         if path == "/api/markers":
@@ -330,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(result)
 
     def log_message(self, fmt, *args):
-        if not self.path.startswith(("/api/status", "/preview.jpg")):
+        if not self.path.startswith(("/api/status", "/api/placement-status", "/preview.jpg")):
             super().log_message(fmt, *args)
 
 

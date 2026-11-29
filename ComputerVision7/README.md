@@ -37,6 +37,8 @@ printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$cv7_docker_conf
 DOCKER_CONFIG="$cv7_docker_config" docker compose up --build
 ```
 
+To share a calculated wrist correction with another device, use the [combined status WebSocket setup](../Camera2DigitalTwin/README.md#status-websocket-for-the-linux-robot-laptop).
+
 ## Native quick start (Ubuntu 22.04 / 24.04, or WSL2)
 
 ```bash

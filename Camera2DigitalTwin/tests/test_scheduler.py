@@ -18,6 +18,20 @@ class SchedulerTests(unittest.TestCase):
     def setUp(self):
         self.scheduler = SlotScheduler(PLAN)
 
+    def test_placement_status_reads_a_checked_target_without_claiming_a_job(self):
+        scheduler = self.scheduler
+        self.assertIsNone(scheduler.placement_status()["target"])
+        scheduler.observe(1, 10, observations(first="blocked"))
+        self.assertEqual(scheduler.placement_status()["state"], "review")
+        self.assertIsNone(scheduler.placement_status()["target"])
+        scheduler.observe(2, 11, observations(first="placed"))
+        status = scheduler.placement_status()
+        self.assertEqual((status["state"], status["slot_id"], status["frame_id"]), ("ready", "B", "trial_bed"))
+        self.assertEqual(status["target"]["bottom_center_m"], [0.25, 0.05, 0])
+        self.assertIsNone(scheduler.job)
+        scheduler.invalidate_check()
+        self.assertIsNone(scheduler.placement_status()["target"])
+
     def test_checked_slots_queue_pick_with_type_pose_and_no_quality_score(self):
         scheduler = self.scheduler
         self.assertIsNone(scheduler.summary()["next_command"])

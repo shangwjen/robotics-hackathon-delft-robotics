@@ -1,0 +1,19 @@
+name: brick-status
+
+include:
+  - ./compose.yaml
+  - ../ComputerVision7/compose.yaml
+
+services:
+  robot-status:
+    build: ./robot_status
+    depends_on:
+      - twin-web
+      - cv7
+    environment:
+      ROBOT_STATUS_TOKEN: "${ROBOT_STATUS_TOKEN:?Set ROBOT_STATUS_TOKEN for the websocket}"
+      ROBOT_PICKUP_MAX_AGE_S: "${ROBOT_PICKUP_MAX_AGE_S:-120}"
+      ROBOT_PLACEMENT_MAX_AGE_S: "${ROBOT_PLACEMENT_MAX_AGE_S:-120}"
+    ports:
+      - "${ROBOT_STATUS_BIND_IP:-127.0.0.1}:${ROBOT_STATUS_PORT:-8098}:8098"
+    stop_signal: SIGINT
