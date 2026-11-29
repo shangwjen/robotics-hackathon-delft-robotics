@@ -1,0 +1,5 @@
+{
+  "example": true,
+  "note": "EXAMPLE ONLY - 150 mm suction tool straight out along flange +Z. Replace with the taught TCP (teach_tcp.py output: flange -> TCP posx).",
+  "posx": [0.0, 0.0, 150.0, 0.0, 0.0, 0.0]
+}

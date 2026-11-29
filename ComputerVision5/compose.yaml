@@ -1,0 +1,20 @@
+services:
+  wrist-web:
+    build: .
+    image: ctrl-kit/camera2motion3:cpu
+    environment:
+      IFM3D_IP: "${IFM3D_IP:-}"
+    command:
+      - --mode
+      - "${WBA_MODE:-sim}"
+      - --port
+      - "${WBA_CAMERA_PORT:-}"
+      - --replay
+      - "${WBA_REPLAY:-data/samples}"
+    ports:
+      - "127.0.0.1:${WBA_WEB_PORT:-8090}:8090"
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+      - ./results:/app/results
+    stop_signal: SIGINT

@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wrist brick alignment</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --mute:#667085; --line:#d9dee7;
+          --ok:#1a7f37; --warn:#b26a00; --bad:#c0262d; --sel:#1f6feb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, Ubuntu, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:14px; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  .badge { padding:3px 10px; border-radius:12px; font-weight:700; font-size:12px; letter-spacing:.04em; color:#fff; }
+  .b-live { background:#c0262d; } .b-replay { background:#6e40c9; } .b-simulated { background:#0b7285; }
+  .nomove { color:var(--mute); font-size:12px; margin-left:auto; }
+  main { display:grid; grid-template-columns: minmax(320px, 1fr) minmax(420px, 1.4fr); gap:14px; padding:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:14px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); margin:0 0 8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  label { color:var(--mute); font-size:12px; }
+  input, select { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:5px; }
+  input.num { width:78px; }
+  button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--sel); color:#fff; border-color:var(--sel); font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  .imgwrap { position:relative; width:100%; background:#222; border-radius:6px; overflow:hidden; }
+  .imgwrap img, .imgwrap canvas { width:100%; display:block; image-rendering:pixelated; }
+  .tag { position:absolute; left:8px; top:8px; }
+  .kv { display:grid; grid-template-columns: max-content 1fr; gap:2px 10px; font-size:13px; }
+  .kv div:nth-child(odd) { color:var(--mute); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  tr.sel { background:#e8f0fe; } tr { cursor:pointer; }
+  .s-ok { color:var(--ok); font-weight:600; } .s-uncertain { color:var(--warn); font-weight:600; } .s-reject { color:var(--bad); font-weight:600; }
+  .flag { padding:6px 8px; border-radius:5px; margin:4px 0; font-size:13px; }
+  .f-warn { background:#fff4e0; color:#7a4a00; } .f-bad { background:#fde8e8; color:#8a1c22; } .f-ok { background:#e6f4ea; color:#14532d; }
+  .big { font-size:20px; font-weight:700; }
+  pre { background:#f2f4f7; padding:8px; border-radius:5px; max-height:260px; overflow:auto; font-size:11.5px; }
+  .mute { color:var(--mute); } .err { color:var(--bad); }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Wrist brick alignment</h1>
+  <span id="modeBadge" class="badge">…</span>
+  <span id="camState" class="mute"></span>
+  <span class="nomove">Proposes a correction only. No robot command is ever sent.</span>
+</header>
+<main>
+<section>
+  <div class="card">
+    <h2>Camera source</h2>
+    <div class="row">
+      <select id="mode">
+        <option value="live">Live O3R222</option>
+        <option value="replay">Recorded frames (.npz)</option>
+        <option value="sim">Simulated camera</option>
+      </select>
+      <span id="liveOpts"><label>VPU IP</label> <input id="ip" size="13"> <label>3D port</label> <input id="port" size="6" title="the port the ifm viewer shows the point cloud on"> <label>2D port</label> <input id="rgbPort" size="6" placeholder="none" title="the same head's 2D stream; used for 2D + 3D fusion. Leave empty for 3D only"></span>
+      <span id="replayOpts"><label>file/folder</label> <input id="rpath" size="22" value="data/samples"></span>
+      <button id="applySrc">Switch</button>
+    </div>
+    <div class="row" id="replayNav"><button id="prev">◀ previous</button><button id="next">next ▶</button><span id="rinfo" class="mute"></span></div>
+    <div id="srcErr" class="err"></div>
+  </div>
+  <div class="card">
+    <h2>Live view <span id="liveFps" class="mute"></span></h2>
+    <div class="row"><label><input type="radio" name="view" value="amplitude" checked> amplitude</label>
+      <label><input type="radio" name="view" value="depth"> depth</label></div>
+    <div class="imgwrap"><img id="live" alt="live camera"><span id="liveTag" class="badge tag"></span></div>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="btnCapture">1 · Capture</button>
+      <button class="primary" id="btnDetect" disabled>2 · Detect bricks</button>
+      <button class="primary" id="btnCorrect" disabled>3 · Calculate correction</button>
+    </div>
+  </div>
+  <div class="card"><h2>Separate 2D live view <span id="rgbStatus" class="mute"></span></h2><p class="mute">Independent stream: not synchronized or registered to the 3D image. Detection uses 3D only.</p><div class="imgwrap"><img id="rgbLive" alt="Separate 2D camera feed"></div></div>
+  <div class="card">
+    <h2>Calibration and tool</h2>
+    <div id="calib" class="kv"></div>
+    <div class="row"><button id="reload">Reload config files</button></div>
+  </div>
+</section>
+<section>
+  <div class="card">
+    <h2>Captured frame <span id="capInfo" class="mute"></span></h2>
+    <div class="imgwrap"><canvas id="cap" width="672" height="516"></canvas><span id="capTag" class="badge tag"></span></div>
+    <div class="row mute" style="font-size:12px">Click an outline (or a row below) to select the intended brick. Green = ok, orange = uncertain, red = rejected, blue = selected, thin magenta = YOLO box.</div>
+    <div id="yoloLine" class="mute" style="font-size:12px"></div>
+    <div id="imgWarn"></div>
+    <table id="cands"><thead><tr><th>#</th><th>status</th><th>size mm</th><th>height</th><th>tilt</th><th>edges</th><th>depth</th><th>YOLO</th><th>warnings</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="card">
+    <h2>Robot flange pose at capture time</h2>
+    <div class="row" id="poseRow"></div>
+    <div class="row"><button id="setPose">Use this pose for the capture</button><button id="clearPose">Clear</button>
+      <span id="poseSrc" class="mute"></span></div>
+    <div class="row"><textarea id="tfecho" rows="3" style="width:100%;font:12px monospace" placeholder="…or paste the output of: ros2 run tf2_ros tf2_echo base_link link_6"></textarea></div>
+    <div class="row"><button id="setTf">Use pasted tf2_echo pose</button></div>
+    <div class="mute" style="font-size:12px">Doosan posx: x, y, z in mm, A, B, C in degrees (ZYZ), read on the pendant while the robot stood still for the picture. Test input for now.</div>
+  </div>
+  <div class="card">
+    <h2>Proposed correction</h2>
+    <div id="result" class="mute">Capture, detect and select a brick, then calculate.</div>
+    <div id="fuwrap" style="display:none;margin-top:12px">
+      <h2>2D + 3D fusion</h2>
+      <div id="fuText"></div>
+      <canvas id="fu" style="width:100%;border-radius:6px;background:#000"></canvas>
+      <div class="mute" style="font-size:12px">2D image of the same head. Blue dashed = brick top from 3D, projected with the camera's own 2D/3D calibration. Green = the same rectangle fitted to the 2D edges. They should both sit on the brick's top edges.</div>
+    </div>
+    <div id="v3wrap" style="display:none;margin-top:12px">
+      <h2>3D check: table plane, brick and camera (brick frame, from depth only)</h2>
+      <canvas id="v3" width="900" height="600" style="width:100%;background:#0d1117;border-radius:6px;cursor:grab"></canvas>
+      <div class="row" style="margin-top:6px"><button id="v3top">Top</button><button id="v3side">Side</button><button id="v3iso">3/4 view</button>
+        <label class="mute"><input type="checkbox" id="v3pts" checked> point cloud</label>
+        <span class="mute" style="font-size:12px">drag to orbit · wheel to zoom</span></div>
+      <div class="mute" style="font-size:12px">Grey dots = depth points (table), orange = points above the table. Box = the 20×10×8 cm brick placed by the detection.
+        Camera = frustum with axes (red X view, green Y, blue Z up). White = TCP now, orange = after stage 1, cyan = after stage 2; each is drawn at the TCP and as a brick-sized footprint on the brick-top level (cyan should cover the brick).
+        The depth points should sit on the plane and on the box: if they don't, the estimate is off.</div>
+    </div>
+    <div class="row"><button id="dl" disabled>Download JSON</button><button id="saveNpz" disabled>Save frame (.npz)</button>
+      <label class="mute">tape height above table (mm)</label> <input id="tape" size="6" placeholder="e.g. 450">
+      <input id="note" size="18" placeholder="note (brick turned 20°...)">
+      <a href="/api/captures/log.csv" class="mute">capture log (CSV)</a> <span id="saved" class="mute"></span></div>
+  </div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let st = null, capId = null, det = null, selected = null, capImg = new Image(), ovl = null;
+const LBL = {live:'LIVE CAMERA', replay:'RECORDED FRAME', simulated:'SIMULATED'};
+const POSE = ['x','y','z','A','B','C'];
+$('poseRow').innerHTML = POSE.map(k => `<label>${k}</label><input class="num" id="p_${k}" type="number" step="0.1">`).join('');
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: r.statusText}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function badge(el, kind) { el.className = 'badge tag b-' + kind; el.textContent = LBL[kind] || kind; }
+function view() { return document.querySelector('input[name=view]:checked').value; }
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+async function refreshStatus() {
+  try { st = await api('status'); } catch (e) { $('camState').textContent = 'app not reachable'; return; }
+  const s = st.source;
+  $('modeBadge').className = 'badge b-' + s.kind; $('modeBadge').textContent = s.label;
+  badge($('liveTag'), s.kind);
+  let txt = s.connected ? 'connected' : 'not connected';
+  if (s.kind === 'live') txt += ` · ${s.camera} at ${s.ip} ${s.port}` + (s.head_state ? ` · head ${s.head_state}` : '') + ` · ${s.frames} frames`;
+  if (s.kind === 'replay') txt += ` · ${s.count} file(s)`;
+  if (s.kind === 'simulated') txt += ` · ${s.camera}`;
+  $('camState').textContent = txt;
+  $('liveFps').textContent = s.fps ? `${s.fps} fps` : '';
+  $('srcErr').textContent = s.error || '';
+  const rgb=st.rgb_source; $('rgbStatus').textContent=rgb ? `${rgb.port}: ${rgb.connected ? 'connected' : (rgb.error || 'waiting for frames')} · ${rgb.frames} frames` : 'not enabled';
+  if (document.activeElement !== $('mode')) $('mode').value = s.kind === 'simulated' ? 'sim' : s.kind;
+  if (!$('ip').value) $('ip').value = st.camera.ip;
+  if (!$('port').value) $('port').value = st.camera.port;
+  if (!$('rgbPort').dataset.init) { $('rgbPort').value = st.camera.rgb_port || ''; $('rgbPort').dataset.init = 1; }
+  $('replayNav').style.display = s.kind === 'replay' ? '' : 'none';
+  if (s.kind === 'replay') $('rinfo').textContent = s.file ? `${s.index + 1}/${s.count}: ${s.file.split('/').pop()}` : '';
+  showOpts();
+  const c = st.calibration, t = st.tcp;
+  $('calib').innerHTML =
+    `<div>wrist calibration</div><div>${c ? `${esc(c.file.split('/').pop())} · ${c.method}` + (c.example ? ' · <b class="s-uncertain">EXAMPLE</b>' : '') + (c.estimate ? ' · <b class="s-uncertain">ESTIMATE</b>' : '') +
+        `<br>flange→camera posx [${c.posx.map(v => v.toFixed(1)).join(', ')}]` + (c.residual_mm != null ? ` · residual ${c.residual_mm.toFixed(2)} mm` : ' · residual unknown')
+      : `<span class="err">${esc(st.calibration_error)}</span>`}</div>` +
+    `<div>suction TCP</div><div>${t ? `flange→TCP posx [${t.posx.map(v => v.toFixed(1)).join(', ')}]` + (t.example ? ' · <b class="s-uncertain">EXAMPLE</b>' : '') + (t.estimate ? ' · <b class="s-uncertain">ESTIMATE</b>' : '')
+      : `<span class="err">${esc(st.tcp_error)}</span>`}</div>` +
+    `<div>camera frame</div><div>${esc(st.camera.frame_name)}; ${esc(st.camera.frame_axes)}</div>` +
+    `<div>YOLO check</div><div>${st.yolo.available ? `on · ${esc(st.yolo.model.split('/').pop())} (${st.yolo.task})` : `<span class="mute">off: ${esc(st.yolo.error)}</span>`}</div>` +
+    `<div>brick</div><div>${st.brick.length_mm} × ${st.brick.width_mm} × ${st.brick.height_mm} mm</div>`;
+}
+function showOpts() {
+  const m = $('mode').value;
+  $('liveOpts').style.display = m === 'live' ? '' : 'none';
+  $('replayOpts').style.display = m === 'replay' ? '' : 'none';
+}
+$('mode').onchange = showOpts;
+
+// live view: poll one PNG at a time
+let liveBusy = false;
+function pollLive() {
+  if (liveBusy) return;
+  liveBusy = true;
+  const img = new Image();
+  img.onload = () => { $('live').src = img.src; liveBusy = false; };
+  img.onerror = () => { liveBusy = false; };
+  img.src = `/api/live.png?view=${view()}&t=${Date.now()}`;
+}
+setInterval(pollLive, 250); setInterval(refreshStatus, 1500);
+setInterval(()=>{if(st && st.rgb_source && st.rgb_source.connected) $('rgbLive').src='/api/live-2d.jpg?t='+Date.now()},500);
+
+$('applySrc').onclick = async () => {
+  try {
+    await api('source', {mode: $('mode').value, ip: $('ip').value, port: $('port').value, rgb_port: $('rgbPort').value.trim(), path: $('rpath').value});
+    $('srcErr').textContent = '';
+  } catch (e) { $('srcErr').textContent = e.message; }
+  refreshStatus();
+};
+$('prev').onclick = () => api('replay/step', {k:-1}).then(refreshStatus);
+$('next').onclick = () => api('replay/step', {k:1}).then(refreshStatus);
+$('reload').onclick = () => api('reload-config', {}).then(refreshStatus);
+document.querySelectorAll('input[name=view]').forEach(r => r.onchange = () => { if (capId) loadCapImage(); });
+
+function loadCapImage() {
+  capImg = new Image();
+  capImg.onload = draw;
+  capImg.src = `/api/capture/${capId}/image.png?view=${view()}`;
+}
+function fillPose(p, src) {
+  POSE.forEach((k, i) => $('p_' + k).value = p ? p[i] : '');
+  $('poseSrc').textContent = p ? `pose source: ${src}` : 'no pose for this capture';
+}
+$('btnCapture').onclick = async () => {
+  try {
+    const c = await api('capture', {});
+    capId = c.id; det = null; selected = null; ovl = null; show3d(null); showFusion(null);
+    badge($('capTag'), c.source);
+    $('capInfo').textContent = `${c.id} · ${c.captured_at} · frame ${c.frame_count} · ${(c.valid_share * 100).toFixed(0)}% valid depth`;
+    fillPose(c.flange_posx, c.pose_source);
+    $('btnDetect').disabled = false; $('btnCorrect').disabled = true; $('dl').disabled = true; $('saveNpz').disabled = false;
+    $('result').innerHTML = '<span class="mute">Captured. Now Detect bricks.</span>'; $('saved').textContent = '';
+    $('cands').tBodies[0].innerHTML = ''; $('imgWarn').innerHTML = '';
+    loadCapImage();
+  } catch (e) { $('result').innerHTML = `<div class="flag f-bad">${esc(e.message)}</div>`; }
+};
+$('btnDetect').onclick = async () => {
+  try {
+    const r = await api(`capture/${capId}/detect`, {});
+    det = r.detection; selected = r.selected; ovl = null;
+    renderCands(); draw();
+    $('btnCorrect').disabled = selected == null;
+    $('result').innerHTML = det.candidates.length ? '<span class="mute">Select the intended brick, check the pose, then Calculate correction.</span>' : '';
+  } catch (e) { $('result').innerHTML = `<div class="flag f-bad">${esc(e.message)}</div>`; }
+};
+async function select(i) {
+  if (!det) return;
+  await api(`capture/${capId}/select`, {index: i});
+  selected = i; ovl = null; show3d(null); showFusion(null); renderCands(); draw(); $('btnCorrect').disabled = false; $('dl').disabled = true;
+}
+function renderCands() {
+  const y = det.yolo || {};
+  $('yoloLine').innerHTML = y.available ? `YOLO cross-check: ${(y.boxes || []).length} box(es) from ${esc((y.model || '').split('/').pop())}`
+    : `YOLO cross-check off: ${esc(y.error || 'not run')}`;
+  $('imgWarn').innerHTML = det.image_warnings.map(w => `<div class="flag ${w.level === 'reject' ? 'f-bad' : 'f-warn'}">${esc(w.text)}</div>`).join('');
+  $('cands').tBodies[0].innerHTML = det.candidates.map(c => `<tr data-i="${c.index}" class="${c.index === selected ? 'sel' : ''}">
+    <td>${c.index}</td><td class="s-${c.status}">${c.status}</td><td>${c.length_mm.toFixed(0)} × ${c.width_mm.toFixed(0)}</td>
+    <td>${c.height_above_table_mm == null ? '?' : c.height_above_table_mm.toFixed(0)}</td><td>${c.tilt_deg.toFixed(1)}°</td>
+    <td>${(c.edge_support * 100).toFixed(0)}%</td><td>${(c.valid_depth * 100).toFixed(0)}%</td>
+    <td>${!c.yolo ? '<span class="mute">off</span>' : c.yolo.agrees ? `<span class="s-ok">✓</span> ${(c.yolo.yolo_conf * 100).toFixed(0)}% · IoU ${c.yolo.iou.toFixed(2)}` : `<span class="s-uncertain">✗</span> IoU ${c.yolo.iou.toFixed(2)}`}</td>
+    <td>${c.warnings.map(w => esc(w.text)).join('<br>') || '—'}</td></tr>`).join('');
+  [...$('cands').tBodies[0].rows].forEach(tr => tr.onclick = () => select(+tr.dataset.i));
+}
+function draw() {
+  const cv = $('cap'), g = cv.getContext('2d');
+  if (!capImg.width) return;
+  cv.width = capImg.width * 3; cv.height = capImg.height * 3;
+  g.imageSmoothingEnabled = false; g.drawImage(capImg, 0, 0, cv.width, cv.height);
+  if (!det) return;
+  const S = 3;
+  ((det.yolo || {}).boxes || []).forEach((b, j) => {
+    g.lineWidth = 1.5; g.strokeStyle = '#d63bd6'; g.setLineDash([3, 3]);
+    g.beginPath(); b.poly_px.forEach(([u, v], k) => k ? g.lineTo(u * S, v * S) : g.moveTo(u * S, v * S)); g.closePath(); g.stroke();
+    g.setLineDash([]); g.font = '12px system-ui'; g.fillStyle = '#d63bd6';
+    g.fillText(`Y${j} ${(b.conf * 100).toFixed(0)}%`, b.poly_px[0][0] * S + 3, b.poly_px[0][1] * S - 3);
+  });
+  det.candidates.forEach(c => {
+    const col = c.index === selected ? '#1f6feb' : ({ok:'#2ea043', uncertain:'#f0a020', reject:'#e5484d'})[c.status];
+    g.lineWidth = c.index === selected ? 4 : 2; g.strokeStyle = col; g.setLineDash(c.status === 'ok' ? [] : [7, 5]);
+    g.beginPath(); c.outline_px.forEach(([u, v], k) => k ? g.lineTo(u * S + 1.5, v * S + 1.5) : g.moveTo(u * S + 1.5, v * S + 1.5)); g.closePath(); g.stroke();
+    g.setLineDash([]);
+    const [cu, cvv] = c.centre_px, [au, av] = c.axis_px[1];
+    g.beginPath(); g.arc(cu * S + 1.5, cvv * S + 1.5, 5, 0, 7); g.fillStyle = col; g.fill();
+    g.beginPath(); g.moveTo(cu * S + 1.5, cvv * S + 1.5); g.lineTo(au * S + 1.5, av * S + 1.5); g.stroke();
+    g.font = 'bold 16px system-ui'; g.fillStyle = col; g.fillText('#' + c.index, cu * S + 8, cvv * S - 8);
+  });
+  drawStages(g, S);
+}
+const STAGE_STYLE = {now: ['#ffffff', [6, 4], 'now'], '1_rotate': ['#ff8c1a', [], '1 rotate'], '2_rotate_xy': ['#22d3ee', [], '2 rotate+XY']};
+function drawStages(g, S) {
+  if (!ovl) return;
+  const P = ([u, v]) => [u * S + 1.5, v * S + 1.5];
+  const cen = k => ovl[k] && P(ovl[k].px[4]);
+  if (cen('now') && cen('2_rotate_xy')) {          // XY move arrow
+    const [x0, y0] = cen('now'), [x1, y1] = cen('2_rotate_xy'), a = Math.atan2(y1 - y0, x1 - x0);
+    g.strokeStyle = g.fillStyle = '#22d3ee'; g.lineWidth = 2; g.setLineDash([]);
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - 12 * Math.cos(a - 0.4), y1 - 12 * Math.sin(a - 0.4));
+    g.lineTo(x1 - 12 * Math.cos(a + 0.4), y1 - 12 * Math.sin(a + 0.4)); g.closePath(); g.fill();
+  }
+  let outside = [];
+  Object.entries(STAGE_STYLE).forEach(([k, [col, dash, lab]]) => {
+    const o = ovl[k]; if (!o) return;
+    if (!o.in_view) { outside.push(lab); return; }
+    const pts = o.px.map(P);
+    g.strokeStyle = col; g.lineWidth = 2.5; g.setLineDash(dash);
+    g.beginPath(); pts.slice(0, 4).forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.stroke();
+    g.setLineDash([]); g.lineWidth = 3;                // tool x direction tick
+    g.beginPath(); g.moveTo(...pts[4]); g.lineTo(...pts[5]); g.stroke();
+  });
+  // legend, top right
+  const W = g.canvas.width, rows = Object.values(STAGE_STYLE);
+  g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(W - 190, 8, 182, 22 * rows.length + 10 + (outside.length ? 20 : 0));
+  rows.forEach(([col, dash, lab], i) => {
+    const y = 26 + 22 * i; g.strokeStyle = col; g.lineWidth = 3; g.setLineDash(dash);
+    g.beginPath(); g.moveTo(W - 180, y - 4); g.lineTo(W - 150, y - 4); g.stroke(); g.setLineDash([]);
+    g.font = 'bold 13px system-ui'; g.fillStyle = col; g.fillText(lab === 'now' ? 'tool now' : 'after stage ' + lab, W - 142, y);
+  });
+  if (outside.length) { g.font = '12px system-ui'; g.fillStyle = '#ffd166';
+    g.fillText('outside view: ' + outside.join(', '), W - 180, 26 + 22 * rows.length); }
+}
+$('cap').onclick = ev => {
+  if (!det) return;
+  const r = $('cap').getBoundingClientRect();
+  const u = (ev.clientX - r.left) / r.width * capImg.width, v = (ev.clientY - r.top) / r.height * capImg.height;
+  const inside = (poly) => { let k = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > v) !== (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi) k = !k; } return k; };
+  const hit = det.candidates.find(c => inside(c.outline_px));
+  if (hit) select(hit.index);
+};
+$('setPose').onclick = async () => {
+  if (!capId) return;
+  const p = POSE.map(k => $('p_' + k).value === '' ? NaN : +$('p_' + k).value);
+  try {
+    if (p.some(isNaN)) throw new Error('enter all six numbers');
+    const c = await api(`capture/${capId}/pose`, {flange_posx: p, pose_source: 'manual test input'});
+    $('poseSrc').textContent = `pose source: ${c.pose_source}`;
+  } catch (e) { $('poseSrc').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$('setTf').onclick = async () => {
+  if (!capId) return;
+  try {
+    const c = await api(`capture/${capId}/pose`, {tf_echo: $('tfecho').value});
+    fillPose(c.flange_posx, c.pose_source);
+  } catch (e) { $('poseSrc').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$('clearPose').onclick = async () => { if (capId) { await api(`capture/${capId}/pose`, {flange_posx: null}); fillPose(null); } };
+
+function vec(a, n = 1) { return '[' + a.map(v => v.toFixed(n)).join(', ') + ']'; }
+$('btnCorrect').onclick = async () => {
+  try {
+    const r = await api(`capture/${capId}/correct`, {});
+    $('dl').disabled = false;
+    const tag = `<span class="badge b-${r.source}">${r.source_label} RESULT</span> `;
+    if (r.refused) {
+      ovl = null; draw();
+      $('result').innerHTML = tag + '<div class="flag f-bad"><b>Base-frame correction skipped</b> (the camera-only correction below does not need it):<br>' + r.refused.map(esc).join('<br>') + '</div>' + camOnlyHtml(r.camera_only) + '<div class="mute" style="margin-top:6px">No movement command was sent.</div>';
+      show3d(r.camera_only); showFusion(r);
+      return;
+    }
+    const c = r.correction, db = c.delta_base, dt = c.delta_tool;
+    ovl = c.overlay_px || null; draw();
+    let h = tag + (c.suitable ? '<div class="flag f-ok"><b>Suitable for review.</b> No warnings.</div>'
+      : '<div class="flag f-warn"><b>Not suitable as is:</b><br>' + c.flags.map(esc).join('<br>') + '</div>');
+    h += `<div class="kv" style="margin-top:8px">
+      <div>sideways offset</div><div class="big">${db.sideways_distance_mm.toFixed(1)} mm</div>
+      <div>rotate about tool z</div><div class="big">${dt.yaw_about_tool_z_deg.toFixed(1)}°</div>
+      <div>tilt change</div><div>${dt.tilt_change_deg.toFixed(2)}°</div>
+      <div>approach along normal</div><div>${db.approach_along_normal_mm.toFixed(1)} mm (standoff ${c.inputs.standoff_mm} mm)</div>
+      <div>move TCP (base)</div><div>${vec(db.translation_mm)} mm, rotation vector ${vec(db.rotation_vector_deg, 2)}°</div>
+      <div>move TCP (tool frame)</div><div>${vec(dt.translation_mm)} mm, rpy ${vec(dt.rpy_deg, 2)}°</div>
+      <div>brick top (base)</div><div>${vec(c.brick_base.position_mm)} mm · yaw ${c.brick_base.yaw_deg_mod180.toFixed(1)}° · tilt ${c.brick_base.tilt_from_level_deg.toFixed(1)}°</div>
+      <div>TCP now</div><div>posx ${vec(c.tcp_current.posx)}</div>
+      <div>TCP target</div><div>posx ${vec(c.tcp_target.posx)}</div>
+      <div>flange target</div><div>posx ${vec(c.flange_target.posx)}</div>
+      <div>pose used</div><div>${vec(c.inputs.flange_posx_at_capture)} (${esc(c.inputs.pose_source)})</div></div>`;
+    h += '<h2 style="margin-top:14px">Proposed moves</h2><div class="mute" style="font-size:12px">Drawn on the capture image: white dashed = tool now, orange = after stage 1 (rotate), cyan = after stage 2 (rotate + XY). The short thick line is the tool x direction. Nothing is sent to the robot.</div>';
+    (c.stages || []).forEach(sg => {
+      const m = sg.moveit_flange.pose, t = sg.moveit_tcp.pose;
+      const yaml = `header: {frame_id: ${sg.moveit_flange.header.frame_id}}\npose:\n  position: {x: ${m.position.x}, y: ${m.position.y}, z: ${m.position.z}}\n  orientation: {x: ${m.orientation.x}, y: ${m.orientation.y}, z: ${m.orientation.z}, w: ${m.orientation.w}}`;
+      h += `<div class="card" style="margin:8px 0;padding:8px"><b>Stage ${esc(sg.stage.replace('_', ' '))}</b>: ${esc(sg.what)}
+        <div class="${sg.ok_to_review ? 's-ok' : 's-uncertain'}" style="font-size:12px">${sg.ok_to_review ? 'within limits' : 'review the flags first' + (sg.limits.length ? ': ' + sg.limits.map(esc).join('; ') : '')}</div>
+        <div class="kv" style="margin-top:4px"><div>turn about tool z</div><div>${sg.delta.rotation_about_tool_z_deg.toFixed(1)}°</div>
+        <div>TCP move</div><div>${vec(sg.delta.translation_mm)} mm (XY ${sg.delta.xy_mm.toFixed(1)} mm)</div>
+        <div>flange target posx</div><div>${vec(sg.flange_posx)}</div><div>TCP target posx</div><div>${vec(sg.tcp_posx)}</div></div>
+        <details style="margin-top:4px"><summary class="mute" style="font-size:12px">MoveIt goal for ${esc(sg.moveit_flange.link)} (for sending later; PoseStamped, metres)</summary><pre>${esc(yaml)}</pre></details></div>`;
+    });
+    if (r.sim_truth) h += `<div class="mute" style="margin-top:6px">Simulator truth: brick top ${r.sim_truth.top_centres_base_mm.map(p => vec(p)).join(', ')} mm, yaw ${r.sim_truth.yaw_deg.join(', ')}°</div>`;
+    h += camOnlyHtml(r.camera_only);
+    h += '<div class="mute" style="margin-top:6px">No movement command was sent.</div>';
+    $('result').innerHTML = h;
+    show3d(r.camera_only); showFusion(r);
+  } catch (e) { $('result').innerHTML = `<div class="flag f-bad">${esc(e.message)}</div>`; }
+};
+
+function camOnlyHtml(co) {
+  if (!co) return '';
+  let h = '<h2 style="margin-top:16px">Camera-only correction (no flange pose needed)</h2>';
+  if (co.error) return h + `<div class="flag f-bad">${esc(co.error)}</div>`;
+  const cm = co.camera, b = co.brick, bp = co.base_partial;
+  h += co.flags.length ? '<div class="flag f-warn">' + co.flags.map(esc).join('<br>') + '</div>' : '<div class="flag f-ok">No warnings.</div>';
+  h += `<div class="kv" style="margin-top:6px">
+    <div>camera height above table</div><div class="big">${cm.height_above_table_mm.toFixed(0)} mm</div>
+    <div>camera view axis from straight down</div><div>${cm.view_axis_from_straight_down_deg.toFixed(1)}°</div>
+    <div>camera offset from brick centre</div><div>${cm.horizontal_offset_from_brick_centre_mm.toFixed(0)} mm (in brick frame ${vec(cm.position_in_brick_frame_mm, 0)})</div>
+    <div>brick check (20×10×8 cm)</div><div>top ${b.brick_top_above_table_mm.toFixed(0)} mm above table · size error ${vec(b.top_size_error_mm, 0)} mm · tilt ${b.brick_tilt_vs_table_deg.toFixed(1)}° · ${esc(b.table_source)}</div>`;
+  if (co.tool) h += `<div>tool axis from vertical</div><div>${co.tool.tool_axis_from_vertical_deg.toFixed(1)}°</div>
+    <div>TCP above brick top</div><div>${co.tool.tcp_height_above_brick_top_mm.toFixed(0)} mm</div>`;
+  if (bp) {
+    h += `<div>base Z (table = base plane)</div><div>camera ${bp.camera.z_base_mm.toFixed(0)} · flange ${bp.flange.z_base_mm.toFixed(0)} · TCP ${bp.tcp.z_base_mm.toFixed(0)} mm · flange B ${bp.flange.zyz_B_deg.toFixed(1)}°</div>`;
+    if (bp.check_vs_entered_pose) h += `<div>vs entered robot pose</div><div>flange Z ${bp.check_vs_entered_pose.flange_z_diff_mm.toFixed(0)} mm, B ${bp.check_vs_entered_pose.flange_B_diff_deg.toFixed(1)}° difference</div>`;
+  }
+  const dc = co.depth_check;
+  if (dc) h += `<div>distance straight ahead</div><div>${dc.centre_distance_from_depth_mm != null ? 'depth image ' + dc.centre_distance_from_depth_mm.toFixed(0) + ' mm · ' : ''}XYZ ${dc.centre_distance_from_xyz_mm == null ? '?' : dc.centre_distance_from_xyz_mm.toFixed(0)} mm (compare with the ifm viewer)</div>
+    <div>XYZ vs depth image</div><div>${!dc.radial_available ? 'no depth image' : dc.agree ? '<span class="s-ok">agree</span>' : '<span class="s-reject">DISAGREE</span>'}${dc.xyz_minus_depth_median_mm != null ? ` (median ${dc.xyz_minus_depth_median_mm} mm, 90% within ${dc.xyz_minus_depth_p90_abs_mm} mm)` : ''} · ${esc(dc.xyz_frame || '')}</div>`;
+  h += '</div>';
+  if (co.refused && co.refused.length) h += '<div class="flag f-bad">' + co.refused.map(esc).join('<br>') + '</div>';
+  (co.stages || []).forEach(sg => {
+    const m = sg.moveit_relative_flange_goal.pose;
+    const yaml = `header: {frame_id: ${sg.moveit_relative_flange_goal.header.frame_id}}\npose:\n  position: {x: ${m.position.x}, y: ${m.position.y}, z: ${m.position.z}}\n  orientation: {x: ${m.orientation.x}, y: ${m.orientation.y}, z: ${m.orientation.z}, w: ${m.orientation.w}}`;
+    h += `<div class="card" style="margin:8px 0;padding:8px"><b>Stage ${esc(sg.stage.replace('_', ' '))}</b> (camera only): ${esc(sg.what)}
+      <div class="${sg.ok_to_review ? 's-ok' : 's-uncertain'}" style="font-size:12px">${sg.ok_to_review ? 'within limits' : 'review the flags first' + (sg.limits.length ? ': ' + sg.limits.map(esc).join('; ') : '')}</div>
+      <div class="kv" style="margin-top:4px"><div>turn about vertical</div><div class="big">${sg.turn_about_vertical_deg.toFixed(1)}°</div>
+      <div>TCP move (parallel to table)</div><div>${sg.xy_move_mm.toFixed(1)} mm</div>
+      <div>relative flange move</div><div>${vec(sg.relative_flange_move.translation_mm)} mm, rpy ${vec(sg.relative_flange_move.rpy_deg, 2)}° (in the current flange frame)</div></div>
+      <details style="margin-top:4px"><summary class="mute" style="font-size:12px">MoveIt goal relative to the current ${esc(sg.moveit_relative_flange_goal.header.frame_id)} (for sending later)</summary><pre>${esc(yaml)}</pre></details></div>`;
+  });
+  if (co.sim_check) h += `<div class="mute">Simulator check (relative stage 2 applied to the true pose): TCP ${co.sim_check.tcp_after_stage2_xy_error_mm} mm from the brick centre, yaw error ${co.sim_check.tool_yaw_error_after_stage2_deg}°, true camera height ${co.sim_check.camera_height_true_mm} mm.</div>`;
+  return h;
+}
+
+let fuImg = null;
+function showFusion(r) {
+  const fu = r && r.fusion;
+  if (!fu) { $('fuwrap').style.display = 'none'; return; }
+  $('fuwrap').style.display = '';
+  const cls = fu.status === 'refined' ? 'f-ok' : (fu.status === 'no_2d' || fu.status === 'off') ? '' : 'f-warn';
+  let h = `<div class="flag ${cls}">${esc(fu.text || fu.status)}${fu.warning ? '<br><b>' + esc(fu.warning) + '</b>' : ''}</div>`;
+  if (fu.edge_fit_3d_px != null) h += `<div class="kv" style="margin:6px 0">
+    <div>used for the correction</div><div class="big">${fu.use_refined ? '2D-refined (3D plane, 2D yaw / centre)' : '3D only'}</div>
+    <div>edge fit 3D → refined</div><div>${fu.edge_fit_3d_px} px → ${fu.edge_fit_refined_px} px (${Math.round(fu.edge_share_refined * 100)}% of the outline on an edge)</div>
+    <div>2D change vs 3D</div><div>yaw ${fu.delta_yaw_deg}° · shift ${fu.shift_mm} mm ${vec(fu.delta_xy_mm)} (brick frame)</div>
+    <div>2D source</div><div>${esc(fu.source_2d || '')} · rotation order ${esc(fu.registration_order)}</div></div>`;
+  $('fuText').innerHTML = h;
+  if (!fu.edges_3d_px) { $('fu').style.display = 'none'; return; }
+  $('fu').style.display = '';
+  fuImg = new Image();
+  fuImg.onload = () => {
+    const cv = $('fu'), g = cv.getContext('2d');
+    cv.width = fuImg.width; cv.height = fuImg.height; g.drawImage(fuImg, 0, 0);
+    const S = 1, lw = Math.max(1.5, fuImg.width / 400);
+    const draw = (sides, col, dash) => { g.strokeStyle = col; g.lineWidth = lw; g.setLineDash(dash);
+      sides.forEach(([[a, b], [c, d]]) => { g.beginPath(); g.moveTo(a * S, b * S); g.lineTo(c * S, d * S); g.stroke(); }); g.setLineDash([]); };
+    draw(fu.edges_3d_px, '#58a6ff', [8, 6]); draw(fu.edges_refined_px, '#3fb950', []);
+  };
+  fuImg.src = `/api/capture/${capId}/image2d.jpg?t=${Date.now()}`;
+}
+
+// ---- minimal 3D viewer (canvas 2D, no libraries)
+const V3 = {co: null, az: -2.2, el: 0.55, dist: 1400, tgt: [0, 0, 150], drag: null};
+function show3d(co) {
+  if (!co || !co.view3d) { $('v3wrap').style.display = 'none'; return; }
+  V3.co = co; $('v3wrap').style.display = '';
+  const c = co.view3d.T_W_cam;
+  V3.tgt = [c[0][3] / 2, c[1][3] / 2, c[2][3] / 2 - 40];
+  V3.dist = Math.max(900, Math.hypot(c[0][3], c[1][3], c[2][3]) * 2.6);
+  render3d();
+}
+function m4pt(T, p) { return [0, 1, 2].map(i => T[i][0] * p[0] + T[i][1] * p[1] + T[i][2] * p[2] + T[i][3]); }
+function render3d() {
+  const co = V3.co, cv = $('v3'), g = cv.getContext('2d'), Wd = cv.width, Ht = cv.height;
+  g.clearRect(0, 0, Wd, Ht);
+  const ca = Math.cos(V3.az), sa = Math.sin(V3.az), ce = Math.cos(V3.el), se = Math.sin(V3.el);
+  const eye = [V3.tgt[0] + V3.dist * ce * ca, V3.tgt[1] + V3.dist * ce * sa, V3.tgt[2] + V3.dist * se];
+  const fwd = [-ce * ca, -ce * sa, -se], right = [-sa, ca, 0], up = [-se * ca, -se * sa, ce];
+  const F = Ht * 1.6;
+  const P = p => { const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    const z = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2]; if (z < 10) return null;
+    return [Wd / 2 + F * (d[0] * right[0] + d[1] * right[1]) / z, Ht / 2 - F * (d[0] * up[0] + d[1] * up[1] + d[2] * up[2]) / z]; };
+  const line = (a, b, col, w = 1.5, dash = []) => { const A = P(a), B = P(b); if (!A || !B) return;
+    g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); g.moveTo(...A); g.lineTo(...B); g.stroke(); g.setLineDash([]); };
+  const poly = (pts, col, w = 1.5, dash = []) => pts.forEach((p, i) => line(p, pts[(i + 1) % pts.length], col, w, dash));
+  const text = (p, s, col) => { const A = P(p); if (!A) return; g.font = 'bold 13px system-ui'; g.fillStyle = col; g.fillText(s, A[0] + 5, A[1] - 5); };
+  const [L, Wb, Hb] = co.view3d.brick_mm, zt = -co.brick.brick_top_above_table_mm;
+  // table grid
+  const c = co.view3d.T_W_cam, R = Math.max(400, Math.hypot(c[0][3], c[1][3]) + 250);
+  for (let k = -R; k <= R + 1; k += 100) { line([k, -R, zt], [k, R, zt], '#30363d', 1); line([-R, k, zt], [R, k, zt], '#30363d', 1); }
+  text([R, 0, zt], 'table plane = robot base plane', '#8b949e');
+  // points
+  if ($('v3pts').checked && co.view3d.points_mm) {
+    co.view3d.points_mm.forEach(q => { const A = P(q); if (!A) return;
+      g.fillStyle = q[2] > zt + 15 ? 'rgba(255,170,60,0.85)' : 'rgba(150,160,175,0.55)'; g.fillRect(A[0] - 1, A[1] - 1, 2.2, 2.2); });
+  }
+  // brick box (top face at z = 0)
+  const top = [[L / 2, Wb / 2, 0], [-L / 2, Wb / 2, 0], [-L / 2, -Wb / 2, 0], [L / 2, -Wb / 2, 0]];
+  const bot = top.map(p => [p[0], p[1], zt]);
+  poly(bot, '#d29922', 1.5); poly(top, '#ffb340', 2.5); top.forEach((p, i) => line(p, bot[i], '#d29922', 1.5));
+  line([0, 0, 0], [L / 2 + 40, 0, 0], '#ffb340', 2); text([L / 2 + 40, 0, 0], 'brick x', '#ffb340');
+  // camera frustum (3D field of view from the model), axes
+  const fov = co.view3d.fov_deg || [60, 45], tH = Math.tan(fov[0] / 2 * Math.PI / 180), tV = Math.tan(fov[1] / 2 * Math.PI / 180), d = 120;
+  const o = m4pt(c, [0, 0, 0]), corners = [[d, d * tH, d * tV], [d, -d * tH, d * tV], [d, -d * tH, -d * tV], [d, d * tH, -d * tV]].map(p => m4pt(c, p));
+  corners.forEach(p => line(o, p, '#58a6ff', 1.2)); poly(corners, '#58a6ff', 1.2);
+  [[[80, 0, 0], '#ff5c5c'], [[0, 60, 0], '#3fb950'], [[0, 0, 60], '#58a6ff']].forEach(([a, col]) => line(o, m4pt(c, a), col, 3));
+  text(o, `camera  ${co.camera.height_above_table_mm.toFixed(0)} mm above table`, '#58a6ff');
+  line(o, [o[0], o[1], zt], '#58a6ff', 1, [4, 4]);      // drop line to the table
+  // view ray: camera -> brick centre
+  line(o, [0, 0, 0], 'rgba(88,166,255,0.35)', 1, [2, 4]);
+  // tool now + stages
+  const tool = (T, col, lab, dash) => { const p = m4pt(T, [0, 0, 0]);
+    // footprint shadow on the brick-top level: tool x direction projected onto the table plane
+    let ax = [T[0][0], T[1][0]], n = Math.hypot(...ax); ax = [ax[0] / n, ax[1] / n]; const ay = [-ax[1], ax[0]];
+    const fp = (a, b) => [p[0] + ax[0] * a + ay[0] * b, p[1] + ax[1] * a + ay[1] * b, 0];
+    poly([fp(L / 2, Wb / 2), fp(-L / 2, Wb / 2), fp(-L / 2, -Wb / 2), fp(L / 2, -Wb / 2)], col, 2, dash);
+    line(fp(0, 0), fp(L / 2 + 30, 0), col, 3);
+    line(p, fp(0, 0), col, 1, [3, 3]);                 // drop line from the TCP
+    line(p, m4pt(T, [70, 0, 0]), col, 3); line(p, m4pt(T, [0, 0, 50]), col, 1.5);
+    text(p, lab, col); return p; };
+  if (co.view3d.T_W_tcp) {
+    const f = m4pt(co.view3d.T_W_flange, [0, 0, 0]), tp = m4pt(co.view3d.T_W_tcp, [0, 0, 0]);
+    line(f, tp, '#8b949e', 2); line(f, o, '#8b949e', 2); text(f, 'flange', '#8b949e');
+    tool(co.view3d.T_W_tcp, '#ffffff', 'TCP now', [6, 4]);
+    const cols = {'1_rotate': '#ff8c1a', '2_rotate_xy': '#22d3ee'};
+    co.stages.forEach(sg => tool(sg.T_W_tcp_target, cols[sg.stage], 'stage ' + sg.stage[0], []));
+  }
+  // axes legend
+  g.font = '12px system-ui'; g.fillStyle = '#8b949e'; g.fillText('brick frame W: origin = brick top centre, z up (= robot base Z), mm', 10, Ht - 10);
+}
+(() => {
+  const cv = $('v3');
+  cv.onmousedown = e => { V3.drag = [e.clientX, e.clientY, V3.az, V3.el]; cv.style.cursor = 'grabbing'; };
+  window.addEventListener('mouseup', () => { V3.drag = null; cv.style.cursor = 'grab'; });
+  window.addEventListener('mousemove', e => { if (!V3.drag || !V3.co) return;
+    V3.az = V3.drag[2] - (e.clientX - V3.drag[0]) * 0.008;
+    V3.el = Math.max(-0.2, Math.min(1.55, V3.drag[3] + (e.clientY - V3.drag[1]) * 0.008)); render3d(); });
+  cv.addEventListener('wheel', e => { if (!V3.co) return; e.preventDefault(); V3.dist *= e.deltaY > 0 ? 1.1 : 0.9; render3d(); }, {passive: false});
+  $('v3top').onclick = () => { V3.el = 1.55; V3.az = -Math.PI / 2; render3d(); };
+  $('v3side').onclick = () => { V3.el = 0.05; V3.az = -Math.PI / 2; render3d(); };
+  $('v3iso').onclick = () => { V3.el = 0.55; V3.az = -2.2; render3d(); };
+  $('v3pts').onchange = render3d;
+})();
+
+$('dl').onclick = () => { if (capId) location.href = `/api/capture/${capId}/result.json`; };
+$('saveNpz').onclick = async () => { try {
+  const r = await api(`capture/${capId}/save`, {tape_height_mm: $('tape').value === '' ? null : +$('tape').value, note: $('note').value});
+  const L = r.log || {};
+  $('saved').textContent = 'saved ' + r.saved.split('/').slice(-2).join('/') + ' + log row' +
+    (L.camera_height_above_table_mm != null ? ` · camera ${L.camera_height_above_table_mm} mm above table` : '') +
+    (L.height_minus_tape_mm != null ? ` (${L.height_minus_tape_mm > 0 ? '+' : ''}${L.height_minus_tape_mm} mm vs tape)` : '') +
+    (r.log_error ? ' · log error: ' + r.log_error : '');
+} catch (e) { $('saved').textContent = e.message; } };
+refreshStatus(); pollLive();
+</script>
+</body>
+</html>

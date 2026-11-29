@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!requirements-camera.txt
+!wba/
+!wba/*.py
+!web/
+!web/index.html
+!config/
+!config/settings.json
+!config/calib_wrist.example.json
+!config/tcp.example.json
+!data/
+!data/samples/
+!data/samples/*.npz

@@ -1,0 +1,9 @@
+{
+  "camera": {"model": "O3R222", "ip": "192.168.0.69", "port": "port2"},
+  "brick": {"length_mm": 200.0, "width_mm": 100.0, "height_mm": 80.0},
+  "correction": {"standoff_mm": 0.0, "max_translation_mm": 60.0, "max_rotation_deg": 30.0},
+  "yolo": {"enabled": true, "model": "models/brick_obb.pt", "conf": 0.3},
+  "server": {"bind": "127.0.0.1", "port": 8090},
+  "calibration_file": "config/calib_wrist.json",
+  "tcp_file": "config/tcp.json"
+}
