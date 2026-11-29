@@ -103,8 +103,11 @@ def main():
         return 2
     say(f'job "{job.get("name", "run")}": {len(pattern)} point(s) x {repeat}, '
         f'keep level {job.get("keep_tool_level", False)}, stop if no contact {job.get("stop_if_no_contact", False)}')
+    roles = job.get('roles') or []
     for i, (xyz, d, desc) in enumerate(pattern, 1):
-        say(f'  point {i}: flange {xyz} mm, tool {d}, max descent {desc:g} mm')
+        role = roles[i - 1].upper() if i - 1 < len(roles) and roles[i - 1] else 'point'
+        say(f'  {i}. {role}: flange {xyz} mm, tool {d}, max descent {desc:g} mm')
+    say('Contact toggles the vacuum: off -> on picks the brick, on -> off places it (robot_motion.descend_until_contact).')
     try:
         code = brick_pattern.main()
     except KeyboardInterrupt:

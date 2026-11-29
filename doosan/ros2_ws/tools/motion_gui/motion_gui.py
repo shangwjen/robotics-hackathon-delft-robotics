@@ -40,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import m1013_fk  # noqa: E402  (next to this file)
+from connection import Connection, DemoConnection  # noqa: E402
 RUNNER = os.path.join(HERE, 'motion_runner.py')
 PATTERN_FILE = os.path.normpath(os.path.join(HERE, '..', '..', 'src', 'm1013_brick', 'scripts', 'brick_pattern.py'))
 ROS_LOG_LINE = re.compile(r'^\[(DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]\s*(?:\[[\d.]+\]\s*)?\[([^\]]+)\]:\s?(.*)$')
@@ -164,7 +165,7 @@ def read_pattern_defaults(path=PATTERN_FILE):
 def check_job(job, max_vel):
     """Returns (clean job, None) or (None, error message)."""
     try:
-        pattern = []
+        pattern, roles = [], []
         for i, p in enumerate(job.get('pattern') or []):
             xyz = [float(v) for v in p[0]]
             if len(xyz) != 3 or not all(math.isfinite(v) for v in xyz):
@@ -175,12 +176,13 @@ def check_job(job, max_vel):
             if not 0 <= d <= 1000:
                 return None, f'point {i + 1}: max descent must be 0..1000 mm'
             pattern.append([xyz, p[1], d])
+            roles.append(p[3] if len(p) > 3 and p[3] in ('pick', 'place', 'move') else '')
         if not pattern:
             return None, 'add at least one point'
         clean = {'name': str(job.get('name') or 'run')[:40], 'pattern': pattern,
                  'repeat': int(job.get('repeat', 1)),
                  'stop_if_no_contact': bool(job.get('stop_if_no_contact')),
-                 'keep_tool_level': bool(job.get('keep_tool_level')), 'config': {}}
+                 'keep_tool_level': bool(job.get('keep_tool_level')), 'config': {}, 'roles': roles}
         if not 1 <= clean['repeat'] <= 100:
             return None, 'repeat must be 1..100'
         vel = job.get('velocity_scaling')
@@ -325,6 +327,9 @@ class Runner:
             self.started, self.name = time.time(), job['name']
             self.live.start_run()
             self.ros.on_run_start(job)
+            if not self.ros.moveit_ready():
+                self.logs.add('WARN', 'panel', 'MoveIt does not look ready (no apply_planning_scene service); '
+                                               'the run will probably fail. Use Connect, then Start MoveIt.')
             self.logs.add('INFO', 'panel', f'Run "{job["name"]}" started (pid {self.proc.pid}); '
                                            f'log: {os.path.basename(self.run_log)}')
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
@@ -398,6 +403,28 @@ class NoRos:
     def on_run_start(self, job):
         pass
 
+    def driver_ready(self):
+        return False
+
+    def moveit_ready(self):
+        return False
+
+    def robot_state(self, timeout=2.0):
+        return None
+
+    def state_name(self, s):
+        return ROBOT_STATES.get(s, str(s))
+
+    def robot_state_name(self, timeout=2.0):
+        s = self.robot_state(timeout)
+        return None if s is None else self.state_name(s)
+
+    def set_robot_control(self, value):
+        return False
+
+    def set_vacuum(self, out, on):
+        return False
+
     def status(self):
         return {'ros': False, 'ros_error': self.error}
 
@@ -413,14 +440,16 @@ def start_ros(logs, ns, live):
         from rcl_interfaces.msg import Log
         from sensor_msgs.msg import JointState
         from dsr_msgs2.msg import RobotError
-        from dsr_msgs2.srv import GetCurrentPosx, GetRobotState, MoveStop
+        from dsr_msgs2.srv import GetCurrentPosx, GetRobotState, MoveStop, SetCtrlBoxDigitalOutput, SetRobotControl
+        from moveit_msgs.srv import ApplyPlanningScene
+        from std_msgs.msg import Bool
     except ImportError as e:
         r = NoRos()
         r.error = f'ROS not available ({e}); no MoveIt log, robot state or quick stop from the panel'
         logs.add('WARN', 'panel', r.error)
         return r
 
-    class RosSide(Node):
+    class RosSide(Node, NoRos):
         available = True
 
         def __init__(self):
@@ -441,6 +470,14 @@ def start_ros(logs, ns, live):
             self.c_pose = self.create_client(GetCurrentPosx, f'{ns}/aux_control/get_current_posx', callback_group=cbg)
             self.c_stop = self.create_client(MoveStop, f'{ns}/motion/move_stop', callback_group=cbg)
             self.GetRobotState, self.GetCurrentPosx, self.MoveStop = GetRobotState, GetCurrentPosx, MoveStop
+            self.c_control = self.create_client(SetRobotControl, f'{ns}/system/set_robot_control', callback_group=cbg)
+            self.c_out = self.create_client(SetCtrlBoxDigitalOutput, f'{ns}/io/set_ctrl_box_digital_output',
+                                            callback_group=cbg)
+            self.c_scene = self.create_client(ApplyPlanningScene, f'{ns}/apply_planning_scene', callback_group=cbg)
+            self.SetRobotControl, self.SetCtrlBoxDigitalOutput = SetRobotControl, SetCtrlBoxDigitalOutput
+            # Simulator only: the MuJoCo suction plugin listens here; nothing does on the real robot.
+            self.suction_pub = self.create_publisher(Bool, f'{ns}/suction/command', 10)
+            self.Bool = Bool
             self.create_timer(1.0, self.poll, callback_group=cbg)
 
         def on_rosout(self, msg):
@@ -495,6 +532,25 @@ def start_ros(logs, ns, live):
                 self.st['pose'] = [round(v, 1) for v in p.task_pos_info[0].data[:6]]
             self.st['data_age'] = round(time.time() - self.last_data, 1) if self.last_data else None
 
+        def driver_ready(self):
+            return self.c_state.service_is_ready()
+
+        def moveit_ready(self):
+            return self.c_scene.service_is_ready()
+
+        def robot_state(self, timeout=2.0):
+            r = self._call(self.c_state, self.GetRobotState.Request(), timeout=timeout)
+            return int(r.robot_state) if r is not None and r.success else None
+
+        def set_robot_control(self, value):
+            r = self._call(self.c_control, self.SetRobotControl.Request(robot_control=value), timeout=5.0)
+            return r is not None and r.success
+
+        def set_vacuum(self, out, on):
+            r = self._call(self.c_out, self.SetCtrlBoxDigitalOutput.Request(index=out, value=1 if on else 0), timeout=5.0)
+            self.suction_pub.publish(self.Bool(data=bool(on)))
+            return r is not None and r.success
+
         def quick_stop(self):
             r = self._call(self.c_stop, self.MoveStop.Request(stop_mode=1), timeout=2.0)
             ok = r is not None and getattr(r, 'success', False)
@@ -527,6 +583,7 @@ class DemoRos(NoRos):
         self.logs, self.live = logs, live
         self.q = [0.0, 0.0, math.radians(90), 0.0, math.radians(90), 0.0]
         self.state = 'STANDBY'
+        self.fake = {'driver': False, 'moveit': False, 'vacuum': False}
         live.set_joints(self.q)
         logs.add('WARN', 'panel', 'DEMO mode: no robot, no ROS. Runs below only print what the code would do.')
 
@@ -556,6 +613,15 @@ class DemoRos(NoRos):
                 time.sleep(0.05)
             self.state = 'STANDBY'
 
+    def driver_ready(self):
+        return self.fake['driver']
+
+    def moveit_ready(self):
+        return self.fake['moveit']
+
+    def robot_state(self, timeout=2.0):
+        return 1 if self.fake['driver'] else None
+
     def status(self):
         pts, _ = m1013_fk.fk(self.q)
         return {'ros': False, 'ros_error': 'demo mode', 'state_name': self.state, 'joints':
@@ -564,7 +630,7 @@ class DemoRos(NoRos):
 
 # ---------------------------------------------------------------- web server
 
-def make_handler(logs, runner, ros, args, live):
+def make_handler(logs, runner, ros, args, live, conn):
     page = os.path.join(HERE, 'index.html')
 
     class H(BaseHTTPRequestHandler):
@@ -587,7 +653,8 @@ def make_handler(logs, runner, ros, args, live):
             if path == '/':
                 return self._send(200, open(page, 'rb').read(), 'text/html; charset=utf-8')
             if path == '/api/status':
-                return self._send(200, {**runner.status(), **ros.status(), 'max_velocity': args.max_velocity,
+                return self._send(200, {**runner.status(), **ros.status(), 'conn': conn.status(),
+                                        'default_host': args.host, 'max_velocity': args.max_velocity,
                                         'session_log': os.path.basename(logs.session_path)})
             if path == '/api/live':
                 return self._send(200, {**live.snapshot(), 'state': ros.status().get('state_name')})
@@ -649,6 +716,21 @@ def make_handler(logs, runner, ros, args, live):
                     return self._send(400, {'error': err})
                 ok, err = runner.start(job)
                 return self._send(200 if ok else 409, {'ok': ok, 'error': err})
+            if self.path.startswith('/api/conn/'):
+                act = self.path[len('/api/conn/'):]
+                target = 'real' if body.get('target') == 'real' else 'sim'
+                host = re.sub(r'[^0-9A-Za-z.\-]', '', str(body.get('host') or args.host))[:64]
+                acts = {'test': lambda: conn.test(target, host), 'connect': lambda: conn.connect(target, host),
+                        'disconnect': conn.disconnect, 'moveit_start': conn.start_moveit,
+                        'moveit_stop': conn.stop_moveit, 'planes_on': lambda: conn.planes(True),
+                        'planes_off': lambda: conn.planes(False), 'servo_on': conn.servo_on,
+                        'vacuum_on': lambda: conn.vacuum(True), 'vacuum_off': lambda: conn.vacuum(False)}
+                if act not in acts:
+                    return self._send(404, {'error': 'unknown action'})
+                if runner.running and act not in ('test', 'servo_on'):
+                    logs.add('WARN', 'panel', f'"{act}" refused while a run is going; press STOP first.')
+                    return self._send(409, {'error': 'a run is going'})
+                return self._send(200, {'ok': bool(acts[act]())})
             if self.path == '/api/stop':
                 runner.stop()
                 return self._send(200, {'ok': True})
@@ -664,7 +746,7 @@ def make_handler(logs, runner, ros, args, live):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--port', type=int, default=8081)
+    ap.add_argument('--http-port', type=int, default=8081, help='web page port')
     ap.add_argument('--bind', default='0.0.0.0', help='address to listen on (inside the container)')
     ap.add_argument('--ns', default='/dsr01', help='robot namespace')
     ap.add_argument('--max-velocity', type=float, default=0.3,
@@ -673,6 +755,12 @@ def main():
                     help='where logs are saved (ros2_ws/gui_logs/motion on your Mac)')
     ap.add_argument('--no-ros', action='store_true', help='do not start the ROS listener (testing)')
     ap.add_argument('--demo', action='store_true', help='pretend robot for trying the panel (no ROS)')
+    ap.add_argument('--host', default='192.168.137.100', help='default real controller IP shown in the page')
+    ap.add_argument('--port', type=int, default=12345, help='controller TCP port')
+    ap.add_argument('--timeout', type=float, default=5.0, help='seconds to wait for the controller to answer')
+    ap.add_argument('--probe-timeout', type=float, default=3.0, help='seconds for the connection test')
+    ap.add_argument('--driver-timeout', type=float, default=60.0, help='seconds to wait for the driver to connect')
+    ap.add_argument('--suction-output', type=int, default=12, help='control box digital output for the vacuum')
     args = ap.parse_args()
 
     logs = Logs(args.log_dir)
@@ -683,13 +771,17 @@ def main():
     else:
         ros = NoRos() if args.no_ros else start_ros(logs, args.ns, live)
     runner = Runner(logs, ros, args, live)
-    srv = ThreadingHTTPServer((args.bind, args.port), make_handler(logs, runner, ros, args, live))
+    planes = lambda: load_scene().get('planes') or {}   # noqa: E731
+    conn = (DemoConnection if args.demo else Connection)(logs, ros, args, planes)
+    srv = ThreadingHTTPServer((args.bind, args.http_port), make_handler(logs, runner, ros, args, live, conn))
     srv.daemon_threads = True
-    print(f'Motion panel: http://localhost:{args.port}   logs: {args.log_dir}', flush=True)
+    print(f'Motion panel: http://localhost:{args.http_port}   logs: {args.log_dir}', flush=True)
 
     def bye(*_):
         if runner.running:
             runner.stop()
+        for p, what in ((conn.moveit, 'MoveIt'), (conn.driver, 'Driver')):   # only what this panel started
+            conn._stop_proc(p, what)
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, bye)
     try:

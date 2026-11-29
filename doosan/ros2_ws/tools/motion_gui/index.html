@@ -35,7 +35,7 @@
   table { border-collapse:collapse; width:100%; }
   th, td { padding:3px 4px; text-align:left; border-bottom:1px solid var(--line); }
   th { font-size:12px; color:var(--muted); font-weight:600; }
-  td input[type=number] { width:70px; } td select { width:62px; }
+  td input[type=number] { width:60px; } td select { width:54px; } td { padding:3px 2px; }
   td:last-child { white-space:nowrap; } td button { padding:1px 6px; font-size:12px; }
   tr.sel { background:#e8efff; }
   input, select, button { font:inherit; }
@@ -50,10 +50,19 @@
          background:#0f1419; color:#d6dde4; border-radius:6px; padding:8px; }
   #log .l { padding:1px 0; } #log .t { color:#7d8892; } #log .s { color:#8fb4ff; }
   #log .WARN { color:#ffcc66; } #log .ERROR, #log .FATAL { color:#ff7b72; font-weight:600; } #log .DEBUG { color:#7d8892; }
+  #log .OK { color:#7ee2a0; } #log .CMD { color:#9cc2ff; font-weight:600; }
   .logcard { display:flex; flex-direction:column; min-height:0; }
   #summary { font-family:var(--mono); font-size:12px; max-height:110px; overflow:auto; margin-top:6px; }
   #summary div { color:var(--err); } #summary div.WARN { color:var(--warn); }
   a { color:var(--accent); }
+  .conn { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .conn .grp { display:flex; gap:4px; align-items:center; padding-right:8px; border-right:1px solid var(--line); }
+  .conn .grp:last-child { border-right:0; }
+  .st { font-size:12px; padding:1px 7px; border-radius:9px; background:#e6e9ee; color:var(--muted); }
+  .st.ok { background:#dcf2e4; color:var(--ok); } .st.err { background:#fde2e2; color:var(--err); }
+  td select.role { width:70px; font-weight:600; }
+  select.role.pick { color:#1f8a4c; } select.role.place { color:#c46a00; } select.role.move { color:#66707a; }
+  #seq { font-size:12px; margin:4px 0; } #seq.bad { color:var(--warn); }
 </style>
 </head>
 <body>
@@ -67,16 +76,37 @@
 </header>
 <main>
   <section class="card">
-    <h2>Pattern <span class="muted">(flange / link_6 position in mm relative to base_link, run top to bottom)</span></h2>
+    <h2>Connection</h2>
+    <div class="conn">
+      <div class="grp">
+        <select id="c-target"><option value="sim">Simulator</option><option value="real">Real robot</option></select>
+        <input type="text" id="c-host" size="14" title="real controller IP">
+      </div>
+      <div class="grp"><button data-c="test">Test connection</button><button data-c="connect" class="primary">Connect</button><button data-c="disconnect">Disconnect</button></div>
+      <div class="grp"><button data-c="moveit_start">Start MoveIt</button><button data-c="moveit_stop">Stop MoveIt</button></div>
+      <div class="grp"><button data-c="planes_on">Safety planes on</button><button data-c="planes_off">off</button></div>
+      <div class="grp"><button data-c="servo_on">Servo on / reset</button><button data-c="vacuum_on">Vacuum on</button><button data-c="vacuum_off">off</button></div>
+    </div>
+    <div class="row">
+      <span class="st" id="s-driver">driver –</span><span class="st" id="s-moveit">MoveIt –</span>
+      <span class="st" id="s-planes">planes –</span><span class="muted" id="s-busy"></span>
+    </div>
+    <p class="muted" style="margin:0 0 6px">Order: Test connection → Connect → Start MoveIt → Safety planes on → run. Every step is in the live log.</p>
+
+    <h2 style="margin-top:12px">Pattern <span class="muted">(flange / link_6 position in mm relative to base_link, run top to bottom)</span></h2>
     <table>
-      <thead><tr><th></th><th>#</th><th>x</th><th>y</th><th>z</th><th>tool</th><th>max descent</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Point</th><th>Step</th><th>x</th><th>y</th><th>z</th><th>tool</th><th>max descent</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="row">
-      <button id="add">+ point</button>
+      <button id="add-pick">+ pick</button>
+      <button id="add-place">+ place</button>
+      <button id="add-pair" title="a pick row and a place row">+ pick &amp; place pair</button>
+      <button id="add">+ move</button>
       <button id="addpose" title="add a point at the current flange position">+ current pose</button>
       <button id="defaults">Load from brick_pattern.py</button>
     </div>
+    <div id="seq"></div>
     <div class="row">
       <label>Repeat <input type="number" id="repeat" min="1" max="100" value="1" style="width:56px"></label>
       <label><input type="checkbox" id="level"> keep tool level</label>
@@ -115,7 +145,7 @@
       <button id="v-reset">reset view</button> <button id="v-top">top</button> <button id="v-side">side</button>
       <label><input type="checkbox" id="v-old" checked> older plans</label>
       <label><input type="checkbox" id="v-trail" checked> trail</label>
-      <div class="lg muted"><i style="background:#3a7bff"></i>latest plan<i style="background:#9fb3d1"></i>older<i style="background:#ff8a00"></i>flange trail (this run)<i style="background:#1f8a4c"></i>points</div>
+      <div class="lg muted"><i style="background:#3a7bff"></i>latest plan<i style="background:#9fb3d1"></i>older<i style="background:#ff8a00"></i>flange trail (this run)<i style="background:#1f8a4c"></i>pick<i style="background:#c46a00"></i>place<i style="background:#66707a"></i>move</div>
     </div>
     <div class="ov tr"><b>Planned paths</b> <span class="muted">(MoveIt, newest first; click to show its end pose)</span><div id="plans" class="muted">none yet</div></div>
     <div class="ov bl" id="v-info">loading 3D…</div>
@@ -143,6 +173,27 @@
 <script>
 const $ = id => document.getElementById(id);
 const DIRS = ['+x', '-x', '+y', '-y', 'down'];
+const ROLES = ['pick', 'place', 'move'], DEFAULT_DESCENT = 350;
+// pick / place / move: a pick or place goes above the point, slowly down until contact (that contact toggles
+// the vacuum: off -> on picks, on -> off places), then back up. A move only goes above it (no descent).
+function withRoles(list) {   // rows from brick_pattern.py or an older save: alternate pick / place
+  let next = 'pick';
+  return list.map(r => { if (r.length > 3 && ROLES.includes(r[3])) return r;
+    if (!r[2]) return [r[0], r[1], 0, 'move']; const role = next; next = next === 'pick' ? 'place' : 'pick'; return [r[0], r[1], r[2], role]; });
+}
+function checkSequence() {
+  const el = $('seq'); let vac = false; const notes = [];
+  rows.forEach((r, i) => {
+    if (r[3] === 'move') { if (r[2] > 0) notes.push(`point ${i + 1} is a move but has a descent`); return; }
+    if (!r[2]) notes.push(`point ${i + 1} (${r[3]}) has max descent 0, so it never touches`);
+    if (r[3] === 'pick' && vac) notes.push(`point ${i + 1}: pick while a brick is already held (contact would RELEASE it)`);
+    if (r[3] === 'place' && !vac) notes.push(`point ${i + 1}: place with nothing held (contact would SWITCH THE VACUUM ON)`);
+    vac = !vac;
+  });
+  el.className = notes.length ? 'bad' : 'muted';
+  el.textContent = notes.length ? '⚠ ' + notes.join('; ') + '. Each contact toggles the vacuum.'
+    : 'Sequence OK: ' + rows.map((r, i) => `${i + 1} ${r[3]}`).join(' → ') + (vac ? ' (ends holding a brick)' : '');
+}
 let rows = [], selected = 0, lines = [], status = {}, runProblems = [], lastId = 0, collecting = false;
 
 // ---------- pattern editor ----------
@@ -152,10 +203,12 @@ function save() { window.dispatchEvent(new Event('rows-changed')); localStorage.
 window.getSelected = () => selected;
 function render() {
   window.dispatchEvent(new Event('rows-changed'));
+  checkSequence();
   const tb = $('rows'); tb.innerHTML = '';
   rows.forEach((r, i) => {
     const tr = document.createElement('tr'); if (i === selected) tr.className = 'sel';
     tr.innerHTML = `<td><input type="radio" name="sel" ${i === selected ? 'checked' : ''}></td><td>${i + 1}</td>` +
+      `<td><select class="role ${r[3]}">${ROLES.map(x => `<option value="${x}" ${x === r[3] ? 'selected' : ''}>${x}</option>`).join('')}</select></td>` +
       [0, 1, 2].map(k => `<td><input type="number" step="1" data-k="${k}" value="${r[0][k]}"></td>`).join('') +
       `<td><select>${DIRS.map(d => `<option ${d === r[1] ? 'selected' : ''}>${d}</option>`).join('')}</select></td>` +
       `<td><input type="number" step="10" min="0" data-k="d" value="${r[2]}"></td>` +
@@ -165,7 +218,9 @@ function render() {
     tr.querySelectorAll('input[type=number]').forEach(inp => inp.onchange = () => {
       const v = parseFloat(inp.value); if (isNaN(v)) return;
       if (inp.dataset.k === 'd') r[2] = v; else r[0][+inp.dataset.k] = v; save(); });
-    tr.querySelector('select').onchange = e => { r[1] = e.target.value; save(); };
+    tr.querySelector('select.role').onchange = e => { r[3] = e.target.value; if (r[3] === 'move') r[2] = 0;
+      else if (!r[2]) r[2] = DEFAULT_DESCENT; save(); render(); };
+    tr.querySelector('select:not(.role)').onchange = e => { r[1] = e.target.value; save(); };
     tr.querySelectorAll('button').forEach(b => b.onclick = () => {
       const a = b.dataset.a;
       if (a === 'del') { rows.splice(i, 1); selected = Math.min(selected, rows.length - 1); }
@@ -179,20 +234,27 @@ async function loadDefaults(ask) {
   if (ask && rows.length && !confirm('Replace the points on the page with PATTERN from brick_pattern.py?')) return;
   const d = await (await fetch('/api/defaults')).json();
   if (d.error) alert(d.error);
-  rows = d.pattern; selected = 0; window.dispatchEvent(new Event('rows-changed')); $('repeat').value = d.repeat; $('level').checked = d.keep_tool_level;
+  rows = withRoles(d.pattern); selected = 0; window.dispatchEvent(new Event('rows-changed')); $('repeat').value = d.repeat; $('level').checked = d.keep_tool_level;
   $('stopnc').checked = d.stop_if_no_contact; save(); render();
 }
-$('add').onclick = () => { const last = rows[rows.length - 1]; rows.push(last ? JSON.parse(JSON.stringify(last)) : [[400, 0, 500], '-x', 0]);
-  selected = rows.length - 1; save(); render(); };
+function addRow(role) {
+  const last = rows[rows.length - 1];
+  rows.push([last ? [...last[0]] : [400, 0, 500], last ? last[1] : '-x', role === 'move' ? 0 : DEFAULT_DESCENT, role]);
+  selected = rows.length - 1; save(); render();
+}
+$('add').onclick = () => addRow('move');
+$('add-pick').onclick = () => addRow('pick');
+$('add-place').onclick = () => addRow('place');
+$('add-pair').onclick = () => { addRow('pick'); addRow('place'); };
 $('addpose').onclick = () => { if (!status.pose) return alert('No pose from the robot yet.');
-  rows.push([status.pose.slice(0, 3), rows.length ? rows[rows.length - 1][1] : '-x', 0]); selected = rows.length - 1; save(); render(); };
+  rows.push([status.pose.slice(0, 3), rows.length ? rows[rows.length - 1][1] : '-x', 0, 'move']); selected = rows.length - 1; save(); render(); };
 $('defaults').onclick = () => loadDefaults(true);
 ['repeat', 'level', 'stopnc', 'vel'].forEach(id => $(id).onchange = save);
 
 // ---------- run / stop ----------
 async function run(pattern, name, repeat) {
   if (!pattern.length) return alert('No points.');
-  const txt = pattern.map((p, i) => `${i + 1}: (${p[0].join(', ')}) ${p[1]}, descent ${p[2]} mm`).join('\n');
+  const txt = pattern.map((p, i) => `${i + 1} ${(p[3] || '').toUpperCase()}: (${p[0].join(', ')}) ${p[1]}, descent ${p[2]} mm`).join('\n');
   if (!confirm(`Run "${name}" on the robot?\n\n${txt}\n\nrepeat ${repeat}`)) return;
   const job = {name, pattern, repeat, keep_tool_level: $('level').checked, stop_if_no_contact: $('stopnc').checked,
                velocity_scaling: $('vel').value};
@@ -201,7 +263,15 @@ async function run(pattern, name, repeat) {
 }
 $('run-all').onclick = () => run(rows, 'pattern', +$('repeat').value || 1);
 $('run-sel').onclick = () => rows[selected] && run([rows[selected]], `touch_down_point_${selected + 1}`, 1);
-$('move-sel').onclick = () => rows[selected] && run([[rows[selected][0], rows[selected][1], 0]], `move_point_${selected + 1}`, 1);
+$('move-sel').onclick = () => rows[selected] && run([[rows[selected][0], rows[selected][1], 0, 'move']], `move_point_${selected + 1}`, 1);
+$('run-sel').onclick = () => rows[selected] && run([rows[selected]], `${rows[selected][3]}_point_${selected + 1}`, 1);
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
+  const c = b.dataset.c, target = $('c-target').value, host = $('c-host').value.trim();
+  if (c === 'connect' && target === 'real' && !confirm(`Connect to the REAL robot at ${host}?\n\nArea clear, emergency stop within reach?`)) return;
+  localStorage.setItem('m1013_conn', JSON.stringify({target, host}));
+  await fetch('/api/conn/' + c, {method: 'POST', body: JSON.stringify({target, host})});
+});
+function st(id, text, ok) { $(id).textContent = text; $(id).className = 'st ' + (ok === true ? 'ok' : ok === false ? 'err' : ''); }
 const stop = () => fetch('/api/stop', {method: 'POST', body: '{}'});
 $('stop').onclick = stop;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); });
@@ -209,7 +279,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') stop(); });
 // ---------- log ----------
 function shown(e) {
   const lv = [...document.querySelectorAll('.lv:checked')].map(c => c.value);
-  const lvl = e.lvl === 'FATAL' ? 'ERROR' : (e.lvl === 'DEBUG' ? 'INFO' : e.lvl);
+  const lvl = e.lvl === 'FATAL' ? 'ERROR' : (['DEBUG', 'OK', 'CMD'].includes(e.lvl) ? 'INFO' : e.lvl);
   if (!lv.includes(lvl)) return false;
   const f = $('filter').value.toLowerCase();
   return !f || e.msg.toLowerCase().includes(f) || e.src.toLowerCase().includes(f);
@@ -263,6 +333,12 @@ async function poll() {
     $('k-state').textContent = sn + (status.data_age != null && status.data_age > 2 ? `  (joint data ${status.data_age}s old!)` : '');
     $('k-pose').textContent = status.pose ? status.pose.join('  ') + '   (x y z mm, rx ry rz deg)' : '–';
     $('k-joints').textContent = status.joints ? status.joints.join('  ') + '   (deg)' : '–';
+    const c = status.conn || {};
+    st('s-driver', c.driver_ready ? `driver connected${c.target ? ' (' + c.target + ')' : ''}` : 'driver not connected', !!c.driver_ready);
+    st('s-moveit', c.moveit_ready ? 'MoveIt running' : 'MoveIt not running', !!c.moveit_ready);
+    st('s-planes', c.planes_on ? 'safety planes on' : 'safety planes off', c.planes_on ? true : null);
+    $('s-busy').textContent = c.busy ? `busy: ${c.busy}…` : '';
+    if (!$('c-host').value) $('c-host').value = status.default_host || '';
     $('velnote').textContent = `max ${status.max_velocity}; empty = robot_config.py`;
     $('session-link').href = '/logs/' + status.session_log;
     ['run-all', 'run-sel', 'move-sel'].forEach(id => $(id).disabled = !!status.running);
@@ -273,8 +349,10 @@ async function poll() {
 
 (async () => {
   const s = JSON.parse(localStorage.getItem('m1013_motion') || 'null');
-  if (s && s.rows && s.rows.length) { rows = s.rows; $('repeat').value = s.repeat; $('level').checked = s.level;
+  if (s && s.rows && s.rows.length) { rows = withRoles(s.rows); $('repeat').value = s.repeat; $('level').checked = s.level;
     $('stopnc').checked = s.stopnc; $('vel').value = s.vel || ''; render(); } else await loadDefaults(false);
+  const cs = JSON.parse(localStorage.getItem('m1013_conn') || 'null');
+  if (cs) { $('c-target').value = cs.target; $('c-host').value = cs.host; }
   (await (await fetch('/api/history')).json()).forEach(addLine);
   connect(); poll(); setInterval(poll, 1000); refreshLogs();
 })();
@@ -314,11 +392,11 @@ new ResizeObserver(resize).observe(box3d); resize();
 const V = a => new THREE.Vector3(a[0], a[1], a[2]);
 const mm = a => V(a.map(v => v / 1000));
 function label(text, color = '#1d2329', size = 0.06) {
-  const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const g = c.getContext('2d'); g.font = 'bold 40px system-ui'; g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(text, 64, 32);
+  g.fillText(text, 128, 32);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
-  sp.scale.set(size * 2, size, 1); return sp;
+  sp.scale.set(size * 4, size, 1); return sp;
 }
 function clear(group) { while (group.children.length) { const o = group.children.pop(); o.geometry?.dispose(); } }
 function cylinder(a, b, r, mat) {
@@ -381,7 +459,7 @@ function drawPoints() {
   clear(pointsGroup);
   const rows = window.getRows ? window.getRows() : [], sel = window.getSelected ? window.getSelected() : -1;
   rows.forEach((r, i) => {
-    const p = mm(r[0]), on = i === sel, col = on ? 0x2457c5 : 0x1f8a4c;
+    const p = mm(r[0]), on = i === sel, col = on ? 0x2457c5 : ({ pick: 0x1f8a4c, place: 0xc46a00, move: 0x66707a }[r[3]] ?? 0x1f8a4c);
     const s = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.04 : 0.03, 16, 12), new THREE.MeshStandardMaterial({ color: col }));
     s.position.copy(p); pointsGroup.add(s);
     pointsGroup.add(new THREE.ArrowHelper(V(DIRV[r[1]] || [1, 0, 0]), p, 0.16, col, 0.05, 0.03));
@@ -389,7 +467,7 @@ function drawPoints() {
       const g = new THREE.BufferGeometry().setFromPoints([p, p.clone().add(new THREE.Vector3(0, 0, -r[2] / 1000))]);
       const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: col, dashSize: 0.02, gapSize: 0.015 })); l.computeLineDistances(); pointsGroup.add(l);
     }
-    const t = label(String(i + 1), on ? '#2457c5' : '#1f8a4c', 0.11); t.position.copy(p).add(new THREE.Vector3(0, 0, 0.07)); pointsGroup.add(t);
+    const t = label(`${i + 1} ${(r[3] || '').toUpperCase()}`, '#' + col.toString(16).padStart(6, '0'), 0.11); t.position.copy(p).add(new THREE.Vector3(0, 0, 0.07)); pointsGroup.add(t);
   });
 }
 window.addEventListener('rows-changed', drawPoints); drawPoints();
