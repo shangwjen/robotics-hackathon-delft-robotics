@@ -20,16 +20,18 @@ from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, Constraints, MoveItErrorCodes,
                              OrientationConstraint, PlanningScene, PositionConstraint)
-from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK
+from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetPositionIK
 from rcl_interfaces.srv import GetParameters
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 from dsr_msgs2.srv import (CheckMotion, ConfigCreateTool, ConfigDeleteTool, GetCurrentPosx, GetCurrentTool,
-                           GetLastAlarm, GetRobotState, GetToolForce, MoveLine, MoveStop, SetCurrentTool)
+                           GetLastAlarm, GetRobotMode, GetRobotState, GetToolForce, MoveLine, MoveStop, SetCurrentTool,
+                           SetRobotMode)
 
-from robot_config import (ACCELERATION_SCALING, ARRIVAL_TOL_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
-                          CONSTRAINED_PLANNING_TIME_S, DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
-                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_TILT_TOL_DEG,
+from robot_config import (ACCELERATION_SCALING, ARM_ABOVE_FLANGE_TOL_MM, ARRIVAL_TOL_DEG, DESCENT_CHECK_STEP_MM,
+                          DESCENT_MAX_JOINT_STEP_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
+                          DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
+                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_HEIGHT_TOL_MM, PATH_TILT_TOL_DEG,
                           PLANNING_TIME_S, SIM_BRICK_TOP_MM, SIM_BRICK_X_MM, SIM_BRICK_Y_MM, TOOL_BOX_MM,
                           TOOL_LENGTH_MM, TOOL_NAME_EMPTY, TOOL_NAME_WITH_BRICK, TOOL_ROLL_DEG, VACUUM_DELAY_S,
                           VELOCITY_SCALING)
@@ -38,10 +40,13 @@ from vacuum import get_vacuum, toggle_vacuum
 GROUP = 'manipulator'
 BASE_FRAME = 'base_link'
 FLANGE_LINK = 'link_6'
+POSTURE_LINKS = ('link_3', 'link_4', 'link_5')    # joints 3, 4, 5 (joint N moves link_N)
 ACCEPT_TIMEOUT_S = 15.0               # MoveIt must accept a goal within this time
 MOTION_TIMEOUT_S = 120.0              # planning + execution must finish within this time
 DR_BASE, DR_MV_MOD_REL, ASYNC, DR_QSTOP, DR_STATE_IDLE = 0, 1, 1, 1, 0
 ROBOT_STANDBY = 1
+ROBOT_MODE_MANUAL = 0
+ROBOT_MODES = {0: 'MANUAL', 1: 'AUTONOMOUS', 2: 'RECOVERY', 4: 'MEASURE'}
 ROBOT_STATES = {0: 'INITIALIZING', 1: 'STANDBY', 2: 'MOVING', 3: 'SAFE_OFF', 4: 'TEACHING', 5: 'SAFE_STOP',
                 6: 'EMERGENCY_STOP', 7: 'HOMING', 8: 'RECOVERY', 9: 'SAFE_STOP2', 10: 'SAFE_OFF2', 15: 'NOT_READY'}
 
@@ -162,16 +167,20 @@ class Robot:
         self._move = ActionClient(n, MoveGroup, f'{NS}/move_action')
         self._execute = ActionClient(n, ExecuteTrajectory, f'{NS}/execute_trajectory')
         self._fk = n.create_client(GetPositionFK, f'{NS}/compute_fk')
+        self._ik = n.create_client(GetPositionIK, f'{NS}/compute_ik')
         self._tool_create = n.create_client(ConfigCreateTool, f'{NS}/tool/config_create_tool')
         self._tool_delete = n.create_client(ConfigDeleteTool, f'{NS}/tool/config_delete_tool')
         self._tool_set = n.create_client(SetCurrentTool, f'{NS}/tool/set_current_tool')
         self._tool_get = n.create_client(GetCurrentTool, f'{NS}/tool/get_current_tool')
+        self._mode_get = n.create_client(GetRobotMode, f'{NS}/system/get_robot_mode')
+        self._mode_set = n.create_client(SetRobotMode, f'{NS}/system/set_robot_mode')
         self._tool_attached = False
         self._sim = None
         self._target = None   # (flange xyz mm, orientation quaternion) of the last MoveIt move that arrived
         self._level_ref = None   # orientation set by the first keep_level move; later ones only turn about Z
         self._tools_created = False
         self._payload_warned = False
+        self._payload_done = False   # the tool weight is set once per run, never switched afterwards
         return self
 
     def __exit__(self, *exc):
@@ -333,9 +342,28 @@ class Robot:
         self.log.info(f'Tool profile {name!r}: {weight:.2f} kg, centre of gravity {[round(c, 1) for c in cog]} mm')
         return True
 
+    def _vacuum_confirmed(self, expected):
+        """Read the vacuum output back and check it really changed.
+        (The emulator always reports the output as off, so this is skipped in the sim.)"""
+        if self.sim:
+            return True
+        time.sleep(0.2)
+        actual = get_vacuum(self.node)
+        if actual is None:
+            self.log.error('Cannot read the vacuum output back.')
+            return False
+        if actual != expected:
+            self.log.error(f'Vacuum output reads {"ON" if actual else "OFF"}, expected {"ON" if expected else "OFF"}.')
+            return False
+        return True
+
     def set_payload(self, with_brick):
-        """Tell the controller whether the brick is held (switches its tool weight profile).
-        Returns False if switching failed. Does nothing (True) when the payload settings are not filled in."""
+        """Set the controller's tool weight profile ONCE per run (the calibration at the start).
+        Any later call is refused: switching the tool mid-pattern made the controller stop.
+        Returns False if setting failed. Does nothing (True) when the payload settings are not filled in."""
+        if self._payload_done:
+            self.log.error('Tool weight is already set for this run; refusing to switch it again.')
+            return False
         if not self._payload_configured():
             if not self._payload_warned:
                 self.log.warning('Tool weight NOT switched: fill in GRIPPER_WEIGHT_KG, GRIPPER_COG_MM and '
@@ -343,26 +371,71 @@ class Robot:
                                  'controller may see the held brick as a collision.')
                 self._payload_warned = True
             return True
+        self._payload_done = True   # even a failed attempt counts: no retries mid-run
         try:
-            if not self._tools_created:
-                total = GRIPPER_WEIGHT_KG + BRICK_WEIGHT_KG
-                cog = [(GRIPPER_WEIGHT_KG * g + BRICK_WEIGHT_KG * b) / total
-                       for g, b in zip(GRIPPER_COG_MM, BRICK_COG_MM)]
-                if not (self._create_tool(TOOL_NAME_EMPTY, GRIPPER_WEIGHT_KG, GRIPPER_COG_MM)
-                        and self._create_tool(TOOL_NAME_WITH_BRICK, total, cog)):
-                    return False
-                self._tools_created = True
-            name = TOOL_NAME_WITH_BRICK if with_brick else TOOL_NAME_EMPTY
-            res = self._call(self._tool_set, SetCurrentTool.Request(name=name))
-            if not res or not res.success:
-                self.log.error(f'Could not activate tool profile {name!r} on the controller.')
-                return False
-            cur = self._call(self._tool_get, GetCurrentTool.Request())
-            self.log.info(f'Active tool profile: {cur.info if cur and cur.success else name!r}')
-            return True
+            return self._in_manual_mode(lambda: self._activate_tool(with_brick))
         except RuntimeError as e:
             self.log.error(f'Cannot switch the tool weight: {e}')
             return False
+
+    def _in_manual_mode(self, action):
+        """The controller only accepts tool weight changes in manual mode: wait until the robot is still,
+        switch to manual, run action(), then always switch back to the previous mode."""
+        if not self.wait_until_still():
+            self.log.error('The robot is not still; not changing the robot mode.')
+            return False
+        # A safety stop (e.g. a collision alarm on release) makes the controller refuse tool changes
+        # (alarm 7170 INVALID_SYSTEM_STATE); robot_ok logs the real state and alarm instead.
+        if not self.robot_ok('before setting the tool weight'):
+            return False
+        res = self._call(self._mode_get, GetRobotMode.Request())
+        if not res or not res.success:
+            self.log.error('Cannot read the robot mode.')
+            return False
+        previous = res.robot_mode
+        if previous != ROBOT_MODE_MANUAL and not self._set_mode(ROBOT_MODE_MANUAL):
+            return False
+        ok = False
+        try:
+            ok = action()
+            if not ok:
+                self.robot_ok('when setting the tool weight')
+        finally:
+            if previous != ROBOT_MODE_MANUAL and not self._set_mode(previous):
+                self.log.error(f'Could not switch the robot back to {ROBOT_MODES.get(previous, previous)} mode; '
+                               'set it on the pendant.')
+                ok = False
+        return ok and self.robot_ok('after setting the tool weight')
+
+    def _set_mode(self, mode):
+        res = self._call(self._mode_set, SetRobotMode.Request(robot_mode=mode))
+        check = self._call(self._mode_get, GetRobotMode.Request())
+        if not res or not res.success or not check or not check.success or check.robot_mode != mode:
+            self.log.error(f'Could not switch the robot to {ROBOT_MODES.get(mode, mode)} mode.')
+            return False
+        self.log.info(f'Robot mode: {ROBOT_MODES.get(mode, mode)}')
+        return True
+
+    def _activate_tool(self, with_brick):
+        if not self._tools_created:
+            total = GRIPPER_WEIGHT_KG + BRICK_WEIGHT_KG
+            cog = [(GRIPPER_WEIGHT_KG * g + BRICK_WEIGHT_KG * b) / total
+                   for g, b in zip(GRIPPER_COG_MM, BRICK_COG_MM)]
+            if not (self._create_tool(TOOL_NAME_EMPTY, GRIPPER_WEIGHT_KG, GRIPPER_COG_MM)
+                    and self._create_tool(TOOL_NAME_WITH_BRICK, total, cog)):
+                return False
+            self._tools_created = True
+        name = TOOL_NAME_WITH_BRICK if with_brick else TOOL_NAME_EMPTY
+        res = self._call(self._tool_set, SetCurrentTool.Request(name=name))
+        if not res or not res.success:
+            self.log.error(f'Could not activate tool profile {name!r} on the controller.')
+            return False
+        cur = self._call(self._tool_get, GetCurrentTool.Request())
+        if not cur or not cur.success or cur.info != name:
+            self.log.error(f'Controller reports tool profile {cur.info if cur else None!r}, expected {name!r}.')
+            return False
+        self.log.info(f'Active tool profile: {name!r}')
+        return True
 
     def sync_payload(self):
         """Set the tool weight profile matching the current vacuum state (call once at the start)."""
@@ -376,9 +449,10 @@ class Robot:
 
     # ---------- keep the tool level (only turns about global Z) ----------
 
-    def _path_stays_level(self, trajectory, level_ref):
+    def _path_stays_level(self, trajectory, level_ref, z_limits_mm=None):
         """Forward kinematics of every planned waypoint: True if none tilts more than PATH_TILT_TOL_DEG
-        from level_ref (turning about the global Z axis is allowed)."""
+        from level_ref (turning about the global Z axis is allowed) and, if given, the flange height stays
+        within z_limits_mm (min, max)."""
         jt = trajectory.joint_trajectory
         if not jt.points:
             self.log.error('MoveIt returned an empty trajectory.')
@@ -396,6 +470,11 @@ class Robot:
             res = self._call(self._fk, req, timeout=5.0)
             if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
                 self.log.error(f'Forward kinematics failed for waypoint {i}; not moving.')
+                return False
+            pos = res.pose_stamped[0].pose.position
+            if z_limits_mm and not z_limits_mm[0] <= pos.z * 1000.0 <= z_limits_mm[1]:
+                self.log.error(f'Planned waypoint {i}/{len(jt.points)} has the flange at z = {pos.z * 1000.0:.0f} mm '
+                               f'(allowed {z_limits_mm[0]:.0f}..{z_limits_mm[1]:.0f}); not moving.')
                 return False
             o = res.pose_stamped[0].pose.orientation
             tilt = _tilt_deg(r_ref, _rot_q((o.x, o.y, o.z, o.w)))
@@ -427,16 +506,115 @@ class Robot:
             return False
         return True
 
+    # ---------- arm posture: joints 3-5 not below the flange ----------
+
+    def _joint_heights_mm(self, joint_names, positions):
+        """Base-frame z (mm) of the link_3..link_6 origins for a joint state, or None."""
+        if not self._fk.wait_for_service(timeout_sec=5.0):
+            self.log.error(f'{NS}/compute_fk not available; cannot check the arm posture. Not moving.')
+            return None
+        req = GetPositionFK.Request(fk_link_names=list(POSTURE_LINKS) + [FLANGE_LINK])
+        req.header.frame_id = BASE_FRAME
+        req.robot_state.joint_state.name = list(joint_names)
+        req.robot_state.joint_state.position = list(positions)
+        res = self._call(self._fk, req, timeout=5.0)
+        if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS \
+                or len(res.pose_stamped) != len(POSTURE_LINKS) + 1:
+            self.log.error('Forward kinematics failed for the arm posture check; not moving.')
+            return None
+        return [ps.pose.position.z * 1000.0 for ps in res.pose_stamped]
+
+    def _arm_above_flange(self, joint_names, positions, where, quiet=False):
+        """True if joints 3, 4 and 5 are not below joint 6 (flange), within ARM_ABOVE_FLANGE_TOL_MM."""
+        zs = self._joint_heights_mm(joint_names, positions)
+        if zs is None:
+            return False
+        flange_z = zs[-1]
+        heights = ', '.join(f'joint {i} z = {z:.0f}' for i, z in zip((3, 4, 5, 6), zs))
+        low = [f'joint {i}' for i, z in zip((3, 4, 5), zs[:-1]) if z < flange_z - ARM_ABOVE_FLANGE_TOL_MM]
+        if low:
+            self.log.error(f'Arm posture {where}: {" and ".join(low)} below the flange ({heights} mm); '
+                           'the descent could hit the table with the arm. Not moving.')
+            return False
+        if not quiet:
+            self.log.info(f'Arm posture {where} OK ({heights} mm).')
+        return True
+
+    def _ik_below(self, joint_names, seed, flange_m, orientation, down_mm):
+        """Joint positions with the flange down_mm below flange_m (same orientation), IK seeded with `seed`
+        so it stays on the same arm configuration. None if unreachable."""
+        req = GetPositionIK.Request()
+        ik = req.ik_request
+        ik.group_name = GROUP
+        ik.avoid_collisions = False
+        ik.robot_state.joint_state.name = list(joint_names)
+        ik.robot_state.joint_state.position = list(seed)
+        ik.pose_stamped.header.frame_id = BASE_FRAME
+        ik.ik_link_name = FLANGE_LINK
+        p = ik.pose_stamped.pose
+        p.position.x, p.position.y, p.position.z = flange_m[0], flange_m[1], flange_m[2] - down_mm / 1000.0
+        p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = orientation
+        res = self._call(self._ik, req, timeout=5.0)
+        if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS:
+            self.log.error(f'No arm solution {down_mm:.0f} mm below this point; not moving.')
+            return None
+        by_name = dict(zip(res.solution.joint_state.name, res.solution.joint_state.position))
+        if any(n not in by_name for n in joint_names):
+            self.log.error('IK returned an incomplete joint state for the descent check; not moving.')
+            return None
+        return [by_name[n] for n in joint_names]
+
+    def _descent_posture_ok(self, joint_names, top, flange_m, orientation, descent_mm):
+        """Follow the straight descent in DESCENT_CHECK_STEP_MM steps (each IK seeded with the previous
+        step) and check the arm posture at every step. A joint jump larger than DESCENT_MAX_JOINT_STEP_DEG
+        means the arm would change configuration, so this prediction cannot be trusted: refuse."""
+        if not self._ik.wait_for_service(timeout_sec=5.0):
+            self.log.error(f'{NS}/compute_ik not available; cannot check the descent posture. Not moving.')
+            return False
+        steps = max(1, math.ceil(descent_mm / DESCENT_CHECK_STEP_MM))
+        prev = list(top)
+        for k in range(1, steps + 1):
+            down = descent_mm * k / steps
+            cur = self._ik_below(joint_names, prev, flange_m, orientation, down)
+            if cur is None:
+                return False
+            jump = max(abs(math.degrees(a - b)) for a, b in zip(cur, prev))
+            if jump > DESCENT_MAX_JOINT_STEP_DEG:
+                self.log.error(f'At {down:.0f} mm down a joint would jump {jump:.0f} deg (arm changes '
+                               'configuration); the descent cannot be predicted. Not moving.')
+                return False
+            last = k == steps
+            if not self._arm_above_flange(joint_names, cur, f'{down:.0f} mm down', quiet=not last):
+                return False
+            prev = cur
+        return True
+
+    def _posture_ok(self, trajectory, flange_m, orientation, descent_mm):
+        """Arm posture at the planned goal and (if descent_mm > 0) along the whole straight descent."""
+        jt = trajectory.joint_trajectory
+        if not jt.points:
+            self.log.error('MoveIt returned an empty trajectory.')
+            return False
+        goal = list(jt.points[-1].positions)
+        if not self._arm_above_flange(jt.joint_names, goal, 'at the point'):
+            return False
+        if descent_mm <= 0:
+            return True
+        return self._descent_posture_ok(jt.joint_names, goal, flange_m, orientation, descent_mm)
+
     # ---------- the motions ----------
 
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
-                velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None):
+                velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None,
+                check_posture=False, descent_mm=0.0):
         """MoveIt: move the cup (or flange if flange_target) to [x, y, z] with the tool looking `direction`
         ('+x', '-x', '+y', '-y' or 'down'), turned roll_deg about its own axis (joint 6),
         without the robot hitting itself or the tool box. Returns True when arrived.
         level_ref (quaternion): along the whole path the tool may only turn about the global Z axis
         relative to this orientation (tilt about global X/Y at most PATH_TILT_TOL_DEG). The path is
-        planned first, every waypoint is checked, and only then executed."""
+        planned first, every waypoint is checked, and only then executed.
+        check_posture: plan first and only move if joints 3, 4 and 5 are not below the flange at the
+        goal and at every DESCENT_CHECK_STEP_MM of the straight descent that follows (predicted with IK)."""
         if direction not in TOOL_DIRECTIONS:
             raise ValueError(f'direction must be one of {list(TOOL_DIRECTIONS)}, not {direction!r}')
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
@@ -462,6 +640,7 @@ class Robot:
             if p is None:
                 self.log.error('Cannot read the start orientation; not moving.')
                 return False
+            start_z_mm = p[2]
             tilt = _tilt_deg(_rot_q(level_ref), _rot_zyz(*p[3:6]))
             if tilt > PATH_TILT_TOL_DEG:
                 self.log.error(f'The tool is tilted {tilt:.1f} deg from the first pattern orientation '
@@ -486,13 +665,18 @@ class Robot:
         req.start_state.is_diff = True               # start from wherever the robot is now
         req.goal_constraints = [_goal_constraints(flange_m, orientation)]
         if level_ref is not None:
-            req.path_constraints = Constraints(orientation_constraints=[_level_constraint(level_ref)])
-        req.num_planning_attempts = 5
-        req.allowed_planning_time = PLANNING_TIME_S if level_ref is None else CONSTRAINED_PLANNING_TIME_S
+            # Carrying moves: Pilz LIN = straight line, orientation interpolated from start to goal.
+            # Both are level (only differ about global Z), so the tool never tilts and the height
+            # only changes linearly between the start and goal height. No random search (OMPL).
+            req.pipeline_id = 'pilz_industrial_motion_planner'
+            req.planner_id = 'LIN'
+            req.num_planning_attempts = 1
+        else:
+            req.num_planning_attempts = 5
+        req.allowed_planning_time = PLANNING_TIME_S
         req.max_velocity_scaling_factor = velocity_scaling
         req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        # Level moves: plan only, check every waypoint, then execute. Otherwise plan and execute at once.
-        goal.planning_options.plan_only = level_ref is not None
+        goal.planning_options.plan_only = level_ref is not None or check_posture
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
@@ -514,9 +698,16 @@ class Robot:
             self.log.error(f'MoveIt failed: {_error_name(code)}. '
                            'See the terminal running MoveIt (move_group) for details.')
             return False
-        if level_ref is not None:
+        if goal.planning_options.plan_only:
             traj = result.result.planned_trajectory
-            if not self._path_stays_level(traj, level_ref) or not self._execute_trajectory(traj):
+            if level_ref is not None:
+                z_limits = (min(start_z_mm, flange_m[2] * 1000.0) - PATH_HEIGHT_TOL_MM,
+                            max(start_z_mm, flange_m[2] * 1000.0) + PATH_HEIGHT_TOL_MM)
+                if not self._path_stays_level(traj, level_ref, z_limits):
+                    return False
+            if check_posture and not self._posture_ok(traj, flange_m, orientation, descent_mm):
+                return False
+            if not self._execute_trajectory(traj):
                 return False
         if not self.wait_until_still():
             self.log.error('The robot did not come to rest after the MoveIt move')
@@ -606,8 +797,9 @@ class Robot:
                 self.log.error('Could not switch the vacuum (io/set_ctrl_box_digital_output failed)')
                 return None
             self.log.info(f'Vacuum {"ON" if vac else "OFF"}')
-            if not self.set_payload(vac):
+            if not self._vacuum_confirmed(vac):
                 return None
+            # The tool weight is deliberately NOT switched here (only set once at the start of the run).
         else:
             self.log.warning(f'No contact within {max_descent_mm:.0f} mm; went down {went_down:.1f} mm and stopped.')
         return contact is not None
@@ -650,18 +842,21 @@ class Robot:
         return True
 
     def touch_down(self, above_mm, direction, max_descent_mm, roll_deg=TOOL_ROLL_DEG, label='B',
-                   flange_target=False, keep_level=False, lift_back=False):
+                   flange_target=False, keep_level=False, lift_back=False, check_posture=False):
         """Go above a brick with MoveIt, then slowly down until contact (at most max_descent_mm).
         above_mm is a cup position by default, or a flange position if flange_target is True.
         max_descent_mm <= 0 only does the MoveIt move.
         On contact the vacuum is toggled (see descend_until_contact).
         keep_level: the first such move goes freely to its orientation; every later keep_level move may
         only turn the tool about the global Z axis (see move_to level_ref).
+        check_posture: refuse the point if joints 3-5 would be below the flange there or at the bottom
+        of the descent (see move_to).
         lift_back: after the descent (contact or not) go straight up the same distance it went down.
         Returns True on contact (or no descent asked), False if no contact was found, None on an error."""
         level_ref = self._level_ref if keep_level else None
         if not self.move_to(above_mm, direction, roll_deg, label=f'{label} (above the brick)',
-                            flange_target=flange_target, level_ref=level_ref):
+                            flange_target=flange_target, level_ref=level_ref,
+                            check_posture=check_posture, descent_mm=max(max_descent_mm, 0.0)):
             return None
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
         if keep_level and self._level_ref is None:
@@ -685,19 +880,6 @@ class Robot:
 def _error_name(code):
     names = {v: k for k, v in vars(MoveItErrorCodes).items() if isinstance(v, int)}
     return names.get(code, code)
-
-
-def _level_constraint(level_ref):
-    """Path constraint: the flange may turn freely about the global Z axis but tilt at most PATH_TILT_TOL_DEG.
-    MoveIt's ROTATION_VECTOR error is expressed in header.frame_id (base) and limited per axis; the real tilt
-    can be up to sqrt(2) times the per-axis value, hence the per-axis limit of tilt / sqrt(2)."""
-    tol = math.radians(PATH_TILT_TOL_DEG) / math.sqrt(2.0)
-    ori = OrientationConstraint(link_name=FLANGE_LINK, weight=1.0, absolute_x_axis_tolerance=tol,
-                                absolute_y_axis_tolerance=tol, absolute_z_axis_tolerance=math.pi,
-                                parameterization=OrientationConstraint.ROTATION_VECTOR)
-    ori.header.frame_id = BASE_FRAME
-    ori.orientation.x, ori.orientation.y, ori.orientation.z, ori.orientation.w = level_ref
-    return ori
 
 
 def _goal_constraints(flange_xyz_m, orientation):
