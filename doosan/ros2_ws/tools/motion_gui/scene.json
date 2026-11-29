@@ -1,0 +1,9 @@
+{
+  "_about": "[Written by Claude, 2026-11-29] What the motion panel's 3D view draws besides the robot. Millimetres in base_link (robot base at 0,0,0, z up). PLACEHOLDER sizes: measure your cell and edit. Only drawn, MoveIt does not see these (use safety_planes.py for that).",
+  "tool_box_mm": [300, 300, 100],
+  "boxes": [
+    {"name": "base table", "min": [-1000, -800, -40], "max": [1000, 800, 0], "color": "#8a7a66"},
+    {"name": "brick area", "min": [-900, -650, 0], "max": [-450, -100, 80], "color": "#b5a48a", "opacity": 0.6}
+  ],
+  "planes": {"floor_z_mm": 5, "ceiling_z_mm": 1000, "size_mm": 2200}
+}

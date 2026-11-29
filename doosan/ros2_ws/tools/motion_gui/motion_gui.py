@@ -15,6 +15,11 @@ Logs, live in the page AND saved under ros2_ws/gui_logs/motion/ (on your Mac):
                                  MoveIt (move_group) messages, controller alarms, robot state changes,
                                  the exit code and the warnings/errors summary
 STOP (or Esc) interrupts the run and sends a quick stop to the controller.
+
+3D view: the live arm (from /dsr01/joint_states, drawn with the M1013's own URDF kinematics, m1013_fk.py),
+the tables and safety planes from scene.json, the pattern points, every path MoveIt plans
+(/dsr01/display_planned_path) and the flange trail actually driven during a run.
+Try it without a robot:  python3 motion_gui.py --demo
 """
 import argparse
 import ast
@@ -33,6 +38,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import m1013_fk  # noqa: E402  (next to this file)
 RUNNER = os.path.join(HERE, 'motion_runner.py')
 PATTERN_FILE = os.path.normpath(os.path.join(HERE, '..', '..', 'src', 'm1013_brick', 'scripts', 'brick_pattern.py'))
 ROS_LOG_LINE = re.compile(r'^\[(DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\]\s*(?:\[[\d.]+\]\s*)?\[([^\]]+)\]:\s?(.*)$')
@@ -41,6 +48,8 @@ ROBOT_STATES = {0: 'INITIALIZING', 1: 'STANDBY', 2: 'MOVING', 3: 'SAFE_OFF', 4: 
                 6: 'EMERGENCY_STOP', 7: 'HOMING', 8: 'RECOVERY', 9: 'SAFE_STOP2', 10: 'SAFE_OFF2', 15: 'NOT_READY'}
 RUNNER_NODE = 'brick_pattern'      # Robot('brick_pattern') in brick_pattern.main(); its lines come via stdout
 DIRECTIONS = ['+x', '-x', '+y', '-y', 'down']
+SCENE_FILE = os.path.join(HERE, 'scene.json')
+MAX_PLANS = 20
 
 
 def now():
@@ -185,11 +194,107 @@ def check_job(job, max_vel):
         return None, f'bad job: {e}'
 
 
+# ---------------------------------------------------------------- live arm, trail and planned paths
+
+def load_scene():
+    try:
+        with open(SCENE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        return {'error': f'cannot read {SCENE_FILE}: {e}'}
+
+
+def _r(v, n=4):
+    return [round(x, n) for x in v]
+
+
+class Live:
+    """What the 3D view draws, in metres in base_link: the arm now, the flange trail of the current run and
+    the last MAX_PLANS planned paths."""
+
+    def __init__(self, logs):
+        self.logs = logs
+        self.lock = threading.Lock()
+        self.q = None
+        self.stamp = None
+        self.trail = []
+        self.trail_t = 0.0
+        self.recording = False
+        self.plans = collections.deque(maxlen=MAX_PLANS)
+        self.plan_no = 0
+        box = load_scene().get('tool_box_mm') or [300.0, 300.0, 100.0]
+        self.tool_box_mm = [float(v) for v in box]
+
+    def set_joints(self, q):
+        now_t = time.time()
+        with self.lock:
+            self.q, self.stamp = list(q), now_t
+            if self.recording and now_t - self.trail_t >= 0.1:
+                pts, _ = m1013_fk.fk(q)
+                if not self.trail or math.dist(self.trail[-1], pts[-1]) > 0.002:
+                    self.trail.append(_r(pts[-1]))
+                    self.trail = self.trail[-3000:]
+                self.trail_t = now_t
+
+    def start_run(self):
+        with self.lock:
+            self.trail, self.recording = [], True
+
+    def end_run(self):
+        with self.lock:
+            self.recording = False
+
+    def snapshot(self):
+        with self.lock:
+            q, stamp, trail = self.q, self.stamp, list(self.trail)
+        if q is None:
+            return {'joints': None, 'trail': trail}
+        pts, rot = m1013_fk.fk(q)
+        box = m1013_fk.tool_box_corners(pts, rot, self.tool_box_mm)
+        return {'joints': [round(math.degrees(v), 1) for v in q], 'points': [_r(p) for p in pts],
+                'rot': [_r(row) for row in rot], 'tool_box': [_r(c) for c in box],
+                'age': round(time.time() - stamp, 2), 'trail': trail, 'tool_box_mm': self.tool_box_mm,
+                'lowest_mm': round(1000 * min(p[2] for p in pts[3:] + box), 1)}
+
+    def add_plan(self, joint_names, waypoints, duration_s, source='MoveIt'):
+        """A planned joint trajectory -> flange path, lowest arm/tool point, end pose. Logged and kept for the view."""
+        qs = [m1013_fk.joints_from_names(joint_names, w) for w in waypoints]
+        qs = [q for q in qs if q is not None]
+        if not qs:
+            return
+        path, lowest, low_where, peak = [], math.inf, '', -math.inf
+        for i, q in enumerate(qs):
+            pts, rot = m1013_fk.fk(q)
+            path.append(_r(pts[-1]))
+            peak = max(peak, pts[-1][2])
+            box = m1013_fk.tool_box_corners(pts, rot, self.tool_box_mm)
+            for name, z in [(f'joint_{k} centre', pts[k][2]) for k in range(3, 7)] + [('tool box', min(c[2] for c in box))]:
+                if z < lowest:
+                    lowest, low_where = z, f'{name} at waypoint {i + 1}/{len(qs)}'
+        end_pts, end_rot = m1013_fk.fk(qs[-1])
+        with self.lock:
+            self.plan_no += 1
+            plan = {'no': self.plan_no, 't': now(), 'source': source, 'waypoints': len(qs),
+                    'duration_s': round(duration_s, 2), 'path': path, 'end_points': [_r(p) for p in end_pts],
+                    'end_box': [_r(c) for c in m1013_fk.tool_box_corners(end_pts, end_rot, self.tool_box_mm)],
+                    'peak_mm': round(peak * 1000, 1), 'lowest_mm': round(lowest * 1000, 1), 'lowest_where': low_where}
+            self.plans.append(plan)
+        floor = (load_scene().get('planes') or {}).get('floor_z_mm')
+        lvl = 'WARN' if floor is not None and lowest * 1000 < floor + 50 else 'INFO'
+        self.logs.add(lvl, 'plan', f'Plan #{plan["no"]}: {len(qs)} waypoints, {duration_s:.1f} s, '
+                                   f'peak flange z {plan["peak_mm"]:.0f} mm, lowest point z {plan["lowest_mm"]:.0f} mm '
+                                   f'({low_where})' + (' - close to the floor!' if lvl == 'WARN' else ''))
+
+    def plans_list(self):
+        with self.lock:
+            return list(self.plans)
+
+
 # ---------------------------------------------------------------- the run (subprocess)
 
 class Runner:
-    def __init__(self, logs, ros, args):
-        self.logs, self.ros, self.args = logs, ros, args
+    def __init__(self, logs, ros, args, live):
+        self.logs, self.ros, self.args, self.live = logs, ros, args, live
         self.proc = None
         self.started = None
         self.name = None
@@ -218,6 +323,8 @@ class Runner:
                                          # SIGINT may be ignored in a background shell; STOP needs it.
                                          preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
             self.started, self.name = time.time(), job['name']
+            self.live.start_run()
+            self.ros.on_run_start(job)
             self.logs.add('INFO', 'panel', f'Run "{job["name"]}" started (pid {self.proc.pid}); '
                                            f'log: {os.path.basename(self.run_log)}')
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
@@ -248,6 +355,7 @@ class Runner:
         summary = f'Run "{self.name}" {meaning}: exit code {code} after {secs:.1f} s'
         self.logs.add(lvl, 'panel', summary)
         self.logs.end_run(summary)
+        self.live.end_run()
         self.last = {'name': self.name, 'code': code, 'meaning': meaning, 'seconds': round(secs, 1),
                      'log': os.path.basename(self.run_log)}
 
@@ -287,11 +395,14 @@ class NoRos:
     def quick_stop(self):
         pass
 
+    def on_run_start(self, job):
+        pass
+
     def status(self):
         return {'ros': False, 'ros_error': self.error}
 
 
-def start_ros(logs, ns):
+def start_ros(logs, ns, live):
     """Node that listens to /rosout (MoveIt etc.), controller alarms and polls the robot state and pose.
     Returns NoRos when ROS is not available (the panel still runs, without these)."""
     try:
@@ -320,6 +431,12 @@ def start_ros(logs, ns):
             self.create_subscription(Log, '/rosout', self.on_rosout, 500, callback_group=cbg)
             self.create_subscription(RobotError, f'{ns}/error', self.on_error, 50, callback_group=cbg)
             self.create_subscription(JointState, f'{ns}/joint_states', self.on_joints, 10, callback_group=cbg)
+            try:   # every path MoveIt plans (move_group publishes it for RViz)
+                from moveit_msgs.msg import DisplayTrajectory
+                self.create_subscription(DisplayTrajectory, f'{ns}/display_planned_path', self.on_plan, 20,
+                                         callback_group=cbg)
+            except ImportError:
+                logs.add('WARN', 'panel', 'moveit_msgs not found: planned paths will not be shown')
             self.c_state = self.create_client(GetRobotState, f'{ns}/system/get_robot_state', callback_group=cbg)
             self.c_pose = self.create_client(GetCurrentPosx, f'{ns}/aux_control/get_current_posx', callback_group=cbg)
             self.c_stop = self.create_client(MoveStop, f'{ns}/motion/move_stop', callback_group=cbg)
@@ -339,11 +456,21 @@ def start_ros(logs, ns):
                      f'alarm group {msg.group} code {msg.code}: {text}')
 
         def on_joints(self, msg):
-            pos = dict(zip(msg.name, msg.position))
-            j = [pos.get(f'joint_{i}') for i in range(1, 7)]
-            if None not in j:
-                self.st['joints'] = [round(math.degrees(v), 1) for v in j]
+            q = m1013_fk.joints_from_names(msg.name, msg.position)
+            if q is not None:
+                self.st['joints'] = [round(math.degrees(v), 1) for v in q]
                 self.last_data = time.time()
+                live.set_joints(q)
+
+        def on_plan(self, msg):
+            for t in msg.trajectory:
+                jt = t.joint_trajectory
+                if jt.points:
+                    d = jt.points[-1].time_from_start
+                    live.add_plan(jt.joint_names, [p.positions for p in jt.points], d.sec + d.nanosec * 1e-9)
+
+        def on_run_start(self, job):
+            pass
 
         def _call(self, cli, req, timeout=1.0):
             if not cli.service_is_ready():
@@ -391,9 +518,53 @@ def start_ros(logs, ns):
     return node
 
 
+class DemoRos(NoRos):
+    """--demo: a pretend robot so the panel and 3D view can be tried without ROS. On every run it 'plans'
+    a joint-space path to a few poses and drives along it. Nothing real moves."""
+    available = False
+
+    def __init__(self, logs, live):
+        self.logs, self.live = logs, live
+        self.q = [0.0, 0.0, math.radians(90), 0.0, math.radians(90), 0.0]
+        self.state = 'STANDBY'
+        live.set_joints(self.q)
+        logs.add('WARN', 'panel', 'DEMO mode: no robot, no ROS. Runs below only print what the code would do.')
+
+        def tick():   # like joint_states: keep reporting the pose
+            while True:
+                live.set_joints(self.q)
+                time.sleep(0.2)
+        threading.Thread(target=tick, daemon=True).start()
+
+    def on_run_start(self, job):
+        threading.Thread(target=self._drive, args=(len(job['pattern']),), daemon=True).start()
+
+    def _drive(self, n):
+        goals = [[-1.2, 0.35, 1.75, 0.0, 1.0, 0.0], [2.9, 0.25, 1.9, 0.0, 0.95, 0.0], [3.6, 0.55, 1.5, 0.1, 1.05, 0.0],
+                 [-1.6, 0.6, 1.4, 0.0, 1.15, 0.0]]
+        for g in goals[:max(1, min(n, len(goals)))]:
+            start = list(self.q)
+            steps = 30
+            way = [[s + (e - s) * (0.5 - 0.5 * math.cos(math.pi * k / steps)) for s, e in zip(start, g)]
+                   for k in range(steps + 1)]
+            way = [[w[0], w[1] - 0.25 * math.sin(math.pi * k / steps), *w[2:]] for k, w in enumerate(way)]
+            self.live.add_plan(m1013_fk.JOINT_NAMES, way, 3.0, source='demo')
+            self.state = 'MOVING'
+            for w in way:
+                self.q = w
+                self.live.set_joints(w)
+                time.sleep(0.05)
+            self.state = 'STANDBY'
+
+    def status(self):
+        pts, _ = m1013_fk.fk(self.q)
+        return {'ros': False, 'ros_error': 'demo mode', 'state_name': self.state, 'joints':
+                [round(math.degrees(v), 1) for v in self.q], 'pose': [round(v * 1000, 1) for v in pts[-1]] + [0, 0, 0]}
+
+
 # ---------------------------------------------------------------- web server
 
-def make_handler(logs, runner, ros, args):
+def make_handler(logs, runner, ros, args, live):
     page = os.path.join(HERE, 'index.html')
 
     class H(BaseHTTPRequestHandler):
@@ -418,6 +589,12 @@ def make_handler(logs, runner, ros, args):
             if path == '/api/status':
                 return self._send(200, {**runner.status(), **ros.status(), 'max_velocity': args.max_velocity,
                                         'session_log': os.path.basename(logs.session_path)})
+            if path == '/api/live':
+                return self._send(200, {**live.snapshot(), 'state': ros.status().get('state_name')})
+            if path == '/api/plans':
+                return self._send(200, live.plans_list())
+            if path == '/api/scene':
+                return self._send(200, load_scene())
             if path == '/api/defaults':
                 return self._send(200, read_pattern_defaults())
             if path == '/api/history':
@@ -425,6 +602,12 @@ def make_handler(logs, runner, ros, args):
             if path == '/api/logs':
                 files = sorted((f for f in os.listdir(logs.folder) if f.endswith('.log')), reverse=True)[:100]
                 return self._send(200, files)
+            if path.startswith('/vendor/'):   # three.js r160 (MIT), shipped next to this file: works offline
+                full = os.path.normpath(os.path.join(HERE, path.lstrip('/')))
+                if not full.startswith(os.path.join(HERE, 'vendor')) or not os.path.isfile(full):
+                    return self._send(404, {'error': 'not found'})
+                return self._send(200, open(full, 'rb').read(), 'text/javascript; charset=utf-8',
+                                  {'Cache-Control': 'max-age=86400'})
             if path.startswith('/logs/'):
                 name = os.path.basename(path[6:])
                 full = os.path.join(logs.folder, name)
@@ -489,13 +672,18 @@ def main():
     ap.add_argument('--log-dir', default=os.path.join(os.path.dirname(os.path.dirname(HERE)), 'gui_logs', 'motion'),
                     help='where logs are saved (ros2_ws/gui_logs/motion on your Mac)')
     ap.add_argument('--no-ros', action='store_true', help='do not start the ROS listener (testing)')
+    ap.add_argument('--demo', action='store_true', help='pretend robot for trying the panel (no ROS)')
     args = ap.parse_args()
 
     logs = Logs(args.log_dir)
     logs.add('INFO', 'panel', f'Motion panel started; session log {logs.session_path}')
-    ros = NoRos() if args.no_ros else start_ros(logs, args.ns)
-    runner = Runner(logs, ros, args)
-    srv = ThreadingHTTPServer((args.bind, args.port), make_handler(logs, runner, ros, args))
+    live = Live(logs)
+    if args.demo:
+        ros = DemoRos(logs, live)
+    else:
+        ros = NoRos() if args.no_ros else start_ros(logs, args.ns, live)
+    runner = Runner(logs, ros, args, live)
+    srv = ThreadingHTTPServer((args.bind, args.port), make_handler(logs, runner, ros, args, live))
     srv.daemon_threads = True
     print(f'Motion panel: http://localhost:{args.port}   logs: {args.log_dir}', flush=True)
 
