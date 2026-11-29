@@ -24,9 +24,9 @@ MAX_DESCENT_MM = 350.0               # default: each touch-down goes down at mos
 #   (flange/link_6 position [x, y, z] in mm relative to base_link, tool direction, max descent mm)
 PATTERN = [
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
-    ([-685.0, 0.0, 400.0], DIRECTION, MAX_DESCENT_MM),
+    ([-685.0 - 100.0, 0.0 + 300.0, 400.0], DIRECTION, MAX_DESCENT_MM),
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
-    ([-685.0, -210.0, 400.0], '+y', MAX_DESCENT_MM),
+    ([-685.0 - 100.0, -202.0  + 300.0, 400.0], '+y', MAX_DESCENT_MM),
     ([-685.0, -510.0, 400.0], DIRECTION, 0.0),             # last point: only move above, no descent
 ]
 REPEAT = 1                  # how many times to run the whole PATTERN
