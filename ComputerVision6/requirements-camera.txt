@@ -1,4 +1,0 @@
-# Live O3R222 through the VPU (ifm's Python library). Install on the Ubuntu machine that is
-# on the VPU network. If pip has no wheel for your Python version, use the Python version ifm
-# lists for your ifm3dpy release (see docs/CAMERA-TEST-PROCEDURE.md).
-ifm3dpy>=1.4
