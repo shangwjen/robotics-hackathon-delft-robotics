@@ -9,9 +9,14 @@ import numpy as np
 from camera2digitaltwin.__main__ import Monitor
 from camera2digitaltwin.brick_calibration import calibrate_from_tops
 from camera2digitaltwin.plan import APP_ROOT, load_config, load_plan, next_placement
+from camera2digitaltwin.rgb_edges import outlined_slots
+from camera2digitaltwin.scheduler import SlotStatus
 from camera2digitaltwin.source import demo_frame
 from camera2digitaltwin.slot_observation import observe_layout
 from camera2digitaltwin.workflow import CaptureWorkflow
+
+
+TRIAL_SIZE_M = (0.50, 0.50)
 
 
 def oblique_depth(bounds, height=0.08):
@@ -99,6 +104,22 @@ class CaptureWorkflowTests(unittest.TestCase):
         states[-1]["state"] = "placed"
         self.assertEqual(next_placement(slots, states), {"state": "complete", "total": 3})
 
+    def test_depth_evaluation_is_independent_of_scheduler_status(self):
+        workflow = self.workflow
+        capture_id = self.freeze(workflow, {self.slot})
+        workflow.detect(capture_id)
+        workflow.calibrate(capture_id, self.slot)
+        workflow.evaluate(capture_id)
+        baseline = workflow.capture.evaluation
+
+        capture_id = self.freeze(workflow, {self.slot})
+        other = next(slot for slot in workflow.scheduler.slots.values() if slot.plan["id"] != self.slot)
+        other.status = SlotStatus.PLACED
+        other.observation = "placed"
+        workflow.evaluate(capture_id)
+        self.assertEqual(workflow.capture.evaluation, baseline)
+        self.assertEqual(workflow.capture.evaluation["placed_count"], 1)
+
     def test_depth_distinguishes_a_wrong_brick_from_an_obstruction(self):
         rows, cols = np.indices((110, 220))
         x, y = cols * 0.005, rows * 0.005
@@ -109,33 +130,60 @@ class CaptureWorkflowTests(unittest.TestCase):
         z = np.zeros(x.shape)
         z[(x < 0.2) & (y < 0.1)] = 0.08
         z[(x >= 0.25) & (x < 0.35) & (y < 0.1)] = 0.08
-        z[(x >= 0.5) & (x < 0.58) & (y < 0.075)] = 0.17
-        xyz = np.stack((x, y, z), axis=-1)
+        obstacle = (x >= 0.50) & (x < 0.565) & (y >= 0.012) & (y < 0.072)
         valid = np.ones(z.shape, dtype=bool)
-        measured, unassigned = observe_layout(xyz, valid, slots, 0.02)
-        self.assertEqual([result["state"] for result in measured], ["placed", "misplaced", "blocked", "empty"])
-        self.assertEqual([brick["brick_type"] for brick in unassigned], ["square"])
+        for height in (0.17, 0.08):
+            with self.subTest(obstacle_height=height):
+                z[obstacle] = height
+                xyz = np.stack((x, y, z), axis=-1)
+                measured, unassigned = observe_layout(xyz, valid, slots, 0.02, size_m=(0.90, 0.50))
+                self.assertEqual([result["state"] for result in measured], ["placed", "misplaced", "blocked", "empty"])
+                self.assertEqual([brick["brick_type"] for brick in unassigned], ["square"])
+
+    def test_broad_brick_height_surface_needs_review(self):
+        slots = [{"id": str(i), "bounds_m": box, "height_m": 0.08} for i, box in enumerate(
+            ([0, 0, 0.10, 0.10], [0.10, 0, 0.20, 0.10], [0.38, 0.30, 0.48, 0.40]))]
+        rows, cols = np.indices((125, 125))
+        x, y = cols * 0.005 - 0.04, rows * 0.005 - 0.04
+        z = ((x < 0.32) & (y < 0.22)) * 0.08
+        xyz = np.stack((x, y, z), axis=-1)
+        results, unassigned = observe_layout(xyz, np.ones(z.shape, dtype=bool), slots, 0.02, size_m=TRIAL_SIZE_M,
+                                              rgb_outlines={slot["id"] for slot in slots})
+        self.assertEqual([result["state"] for result in results], ["review", "review", "empty"])
+        self.assertEqual(results[0]["top_support"], 1.0)
+        self.assertIn("unresolved footprint", results[0]["reason"])
+        self.assertEqual(unassigned, [])
+
+    def test_isolated_off_height_returns_do_not_block_clear_bedding(self):
+        slot = {"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "height_m": 0.08}
+        rows, cols = np.indices((25, 25))
+        z = np.zeros(rows.shape)
+        z[[3, 9, 15], [5, 12, 16]] = 0.15
+        xyz = np.stack((cols * 0.005, rows * 0.005, z), axis=-1)
+        results, _ = observe_layout(xyz, np.ones(z.shape, dtype=bool), [slot], 0.02, size_m=TRIAL_SIZE_M)
+        self.assertEqual(results[0]["state"], "empty")
+        self.assertEqual(results[0]["off_height_support"], 0.0)
 
     def test_side_shared_with_an_empty_neighbor_counts_one_brick(self):
         slot = {"id": "A", "bounds_m": [0.14, 0.21, 0.34, 0.31], "height_m": 0.08, "kind": "rectangle"}
         neighbor = {"id": "B", "bounds_m": [0.04, 0.21, 0.14, 0.31], "height_m": 0.08, "kind": "square"}
         xyz, tops = oblique_depth(slot["bounds_m"])
         for valid in (np.ones(tops.shape, dtype=bool), ~tops):
-            measured, unassigned = observe_layout(xyz, valid, [slot, neighbor], 0.02)
+            measured, unassigned = observe_layout(xyz, valid, [slot, neighbor], 0.02, size_m=TRIAL_SIZE_M)
             self.assertEqual([result["id"] for result in measured if result["state"] == "placed"], ["A"])
             self.assertEqual(unassigned, [])
 
-    def test_unassigned_rotated_top_keeps_its_measured_pose(self):
+    def test_unassigned_rotated_top_crossing_boundary_keeps_its_full_pose(self):
         slot = {"id": "A", "bounds_m": [0, 0, 0.2, 0.1], "height_m": 0.08, "kind": "rectangle"}
         rows, cols = np.indices((100, 140))
         xy = np.stack((cols * 0.005, rows * 0.005), axis=-1)
-        center = np.array([0.44, 0.20])
+        center = np.array([0.52, 0.20])
         angle = np.deg2rad(28)
         c, s = np.cos(angle), np.sin(angle)
         axes = np.array([[c, -s], [s, c]])
         top = (np.abs((xy - center) @ axes) <= [0.10, 0.05]).all(axis=-1)
         xyz = np.dstack((xy, top * 0.08))
-        results, unassigned = observe_layout(xyz, np.ones(top.shape, dtype=bool), [slot], 0.02)
+        results, unassigned = observe_layout(xyz, np.ones(top.shape, dtype=bool), [slot], 0.02, size_m=TRIAL_SIZE_M)
         self.assertEqual(results[0]["state"], "empty")
         self.assertEqual(len(unassigned), 1)
         brick = unassigned[0]
@@ -143,10 +191,35 @@ class CaptureWorkflowTests(unittest.TestCase):
         np.testing.assert_allclose(brick["size_xy_m"], [0.20, 0.10], atol=0.008)
         self.assertAlmostEqual(brick["yaw_deg"], 28, delta=2)
 
+    def test_objects_wholly_outside_bed_are_ignored(self):
+        slots = [{"id": "A", "bounds_m": [0.30, 0, 0.50, 0.10], "height_m": 0.08},
+                 {"id": "B", "bounds_m": [0.30, 0.22, 0.50, 0.32], "height_m": 0.08}]
+        rows, cols = np.indices((145, 145))
+        x, y = cols * 0.005, rows * 0.005
+        square = (x >= 0.512) & (x < 0.612) & (y < 0.10)
+        # This top's axis-aligned bounding rectangle crosses the bed corner, but the top itself clears it.
+        u, v = (y - x) / np.sqrt(2), (x + y - 1.10) / np.sqrt(2)
+        diagonal = (np.abs(u) < 0.10) & (np.abs(v) < 0.05)
+        obstacle = (x > 0.503) & (x < 0.65) & (y > 0.22) & (y < 0.35)
+        xyz = np.stack((x, y, (square | diagonal) * 0.08 + obstacle * 0.17), axis=-1)
+        results, unassigned = observe_layout(xyz, np.ones(x.shape, dtype=bool), slots, 0.02, size_m=TRIAL_SIZE_M)
+        self.assertEqual([result["state"] for result in results], ["empty", "empty"])
+        self.assertEqual(unassigned, [])
+
+    def test_sides_outside_bed_cannot_fill_an_edge_slot(self):
+        slot = {"id": "A", "bounds_m": [0.30, 0.21, 0.50, 0.31], "height_m": 0.08}
+        box = [0.507, 0.21, 0.707, 0.31]
+        xyz, tops = oblique_depth(box)
+        bedding, _ = oblique_depth(box, height=0)
+        baseline, _ = observe_layout(bedding, np.ones(tops.shape, dtype=bool), [slot], 0.02, size_m=TRIAL_SIZE_M)
+        results, unassigned = observe_layout(xyz, ~tops, [slot], 0.02, size_m=TRIAL_SIZE_M)
+        self.assertEqual(results, baseline)
+        self.assertEqual(unassigned, [])
+
     def test_two_sides_of_a_loose_brick_are_shown_without_a_nearby_slot(self):
         slot = {"id": "A", "bounds_m": [0, 0, 0.2, 0.1], "height_m": 0.08, "kind": "rectangle"}
         xyz, tops = oblique_depth([0.14, 0.21, 0.34, 0.31])
-        measured, unassigned = observe_layout(xyz, ~tops, [slot], 0.02)
+        measured, unassigned = observe_layout(xyz, ~tops, [slot], 0.02, size_m=TRIAL_SIZE_M)
         self.assertNotEqual(measured[0]["state"], "placed")
         self.assertEqual(len(unassigned), 1)
         self.assertEqual(unassigned[0]["evidence"], "sides")
@@ -162,7 +235,8 @@ class CaptureWorkflowTests(unittest.TestCase):
         best = neighbors[0]
         point = [float((xs[best] + 0.5) / xyz.shape[1]), float((ys[best] + 0.5) / xyz.shape[0])]
         with self.assertRaises(ValueError):
-            calibrate_from_tops(xyz, valid, [(slot, point)], [1, 0, 0], 0.02)
+            calibrate_from_tops(xyz, valid, [(slot, point)], [1, 0, 0], 0.02,
+                                plan={**self.plan, "slots": [slot]})
 
         workflow = CaptureWorkflow({**self.plan, "slots": [slot]}, {**self.settings, "bed_x_axis_xyz": [1, 0, 0]})
         frame = {"xyz": xyz, "amplitude": np.zeros(tops.shape), "confidence": (~valid).astype(np.uint8)}
@@ -182,7 +256,7 @@ class CaptureWorkflowTests(unittest.TestCase):
     def test_extended_vertical_faces_do_not_verify_a_brick(self):
         slot = {"id": "A", "bounds_m": [0.14, 0.21, 0.34, 0.31], "height_m": 0.08, "kind": "rectangle"}
         xyz, tops = oblique_depth([0.14, 0.21, 0.64, 0.61])
-        results, unassigned = observe_layout(xyz, ~tops, [slot], 0.02)
+        results, unassigned = observe_layout(xyz, ~tops, [slot], 0.02, size_m=TRIAL_SIZE_M)
         result = results[0]
         self.assertNotEqual(result["state"], "placed")
         self.assertEqual(unassigned, [])
@@ -259,6 +333,49 @@ class CaptureWorkflowTests(unittest.TestCase):
             self.workflow.calibrate(self.workflow.capture.id, references=[{"slot_id": self.slot, "point": [0.8, 0.7]}])
         self.assertIsNone(self.workflow.calibration)
 
+    def test_calibration_uses_all_four_selected_bricks_with_another_brick_visible(self):
+        origins = [(0.02, 0.02), (0.36, 0.02), (0.02, 0.36), (0.36, 0.36), (0.20, 0.20)]
+        slots = [{"id": str(i), "bounds_m": [x, y, x + 0.10, y + 0.10], "height_m": 0.08}
+                 for i, (x, y) in enumerate(origins)]
+        frame, clicks = self.wide_frame(slots)
+        workflow = CaptureWorkflow({**self.plan, "slots": slots}, self.settings)
+        workflow.freeze(frame)
+        workflow.calibrate(workflow.capture.id, references=clicks[:4])
+        calibration = workflow.calibration
+        self.assertEqual(calibration.details["slot_ids"], [slot["id"] for slot in slots[:4]])
+        self.assertLess(calibration.details["max_center_error_mm"], 15)
+        self.assertAlmostEqual(float(calibration.plane.heights([2.0, 0.0, 0.0])), 0.0, delta=0.004)
+
+    def test_calibration_uses_three_references_within_six_touching_bricks(self):
+        slots = [{"id": str(row * 3 + col), "height_m": 0.08,
+                  "bounds_m": [0.05 + col * 0.10, 0.06 + row * 0.10, 0.15 + col * 0.10, 0.16 + row * 0.10]}
+                 for row in range(2) for col in range(3)]
+        frame, clicks = self.wide_frame(slots)
+        for with_bedding in (True, False):
+            with self.subTest(with_bedding=with_bedding):
+                workflow = CaptureWorkflow({**self.plan, "slots": slots}, self.settings)
+                confidence = frame["confidence"] if with_bedding else (frame["xyz"][..., 0] > 1.96).astype(np.uint8)
+                workflow.freeze({**frame, "confidence": confidence})
+                workflow.calibrate(workflow.capture.id, references=[clicks[i] for i in (0, 2, 3)])
+                details = workflow.calibration.details
+                self.assertEqual(details["slot_ids"], ["0", "2", "3"])
+                self.assertTrue(all(brick["size_mm"] is None for brick in details["bricks"]))
+                self.assertEqual(details["bedding_samples"] > 16, with_bedding)
+                self.assertAlmostEqual(float(workflow.calibration.plane.heights([2.0, 0.0, 0.0])), 0.0, delta=0.004)
+
+    def test_three_consistent_clicks_on_a_table_do_not_register_the_plan(self):
+        slots = [{"id": str(i), "height_m": 0.08, "bounds_m": [x, y, x + 0.1, y + 0.1]}
+                 for i, (x, y) in enumerate(((0.05, 0.06), (0.25, 0.06), (0.05, 0.26)))]
+        frame, _ = self.wide_frame([])
+        clicks = []
+        for slot in slots:
+            x, y = np.array(slot["bounds_m"][:2]) + [1.0, 0.27]
+            clicks.append({"slot_id": slot["id"], "point": [float((x + 1.103) / 3), float((1.447 - y) / 3)]})
+        workflow = CaptureWorkflow({**self.plan, "slots": slots}, self.settings)
+        workflow.freeze(frame)
+        with self.assertRaisesRegex(ValueError, "extends beyond the planned laying zone"):
+            workflow.calibrate(workflow.capture.id, references=clicks)
+
     def test_touching_reference_bricks_can_calibrate_but_a_single_outline_is_not_counted_twice(self):
         slots = [{"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "height_m": 0.08},
                  {"id": "B", "bounds_m": [0.1, 0, 0.2, 0.1], "height_m": 0.08}]
@@ -271,6 +388,40 @@ class CaptureWorkflowTests(unittest.TestCase):
         self.assertEqual(workflow.capture.evaluation["placed_count"], 0)
         loose = workflow.capture.evaluation["unassigned_bricks"]
         self.assertEqual([brick["brick_type"] for brick in loose], ["long"])
+
+    def test_registered_rgb_seam_separates_touching_squares_with_depth_support(self):
+        slots = [{"id": "A", "height_m": 0.08, "bounds_m": [0, 0, 0.10, 0.10]},
+                 {"id": "B", "height_m": 0.08, "bounds_m": [0.10, 0, 0.20, 0.10]}]
+        plan = {"size_m": TRIAL_SIZE_M, "slots": slots}
+        image = np.full((256, 256, 3), 35, dtype=np.uint8)
+        image[40:80, 40:120] = 145
+
+        def project(points):
+            np.testing.assert_allclose(points[:, 2], 0.08)
+            return 40 + 400 * points[:, :2]
+
+        geometry = SimpleNamespace(image_size_px=(256, 256), project=project)
+        pose = np.eye(3), np.zeros(3)
+        self.assertEqual(outlined_slots(image, geometry, pose, plan), set())
+        image[40:80, 80:120] = 220
+        outlines = outlined_slots(image, geometry, pose, plan)
+        self.assertEqual(outlines, {"A", "B"})
+
+        rows, cols = np.indices((70, 85))
+        x, y = cols * 0.004 - 0.04, rows * 0.004 - 0.04
+        top = (x >= 0) & (x < 0.20) & (y >= 0) & (y < 0.10)
+        xyz = np.stack((x, y, top * 0.08), axis=-1)
+        valid = np.ones(top.shape, dtype=bool)
+        depth, loose = observe_layout(xyz, valid, slots, 0.02, size_m=TRIAL_SIZE_M)
+        self.assertTrue(all(slot["state"] != "placed" for slot in depth))
+        self.assertEqual([brick["brick_type"] for brick in loose], ["long"])
+        assisted, loose = observe_layout(xyz, valid, slots, 0.02, size_m=TRIAL_SIZE_M, rgb_outlines=outlines)
+        self.assertEqual([(slot["state"], slot.get("evidence")) for slot in assisted], [("placed", "shared_rgb")] * 2)
+        self.assertEqual(loose, [])
+
+        xyz[..., 2] = 0
+        empty, _ = observe_layout(xyz, valid, slots, 0.02, size_m=TRIAL_SIZE_M, rgb_outlines=outlines)
+        self.assertEqual([slot["state"] for slot in empty], ["empty", "empty"])
 
     def test_evaluate_latest_counts_the_second_brick_without_another_plane_match(self):
         args = SimpleNamespace(mode="demo", camera_port="port1", rgb_port="off", interval=0.5)

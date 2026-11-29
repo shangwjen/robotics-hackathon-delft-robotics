@@ -79,8 +79,30 @@ def align_centers(plane, basis, measured, planned):
     return plane.plan_pose(center, planned.mean(axis=0), basis @ proper[:, 0])
 
 
-def calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance):
-    """Fit the common top, check brick-sized components, then register the fixed-scale layout."""
+def inside_bounds(xy, bounds, margin=0.0):
+    return ((xy >= bounds[:2] - margin) & (xy <= bounds[2:] + margin)).all(axis=-1)
+
+
+def visible_bedding(xyz, valid, local, plan, plane, top_centers, height, tolerance):
+    """Check the offset top plane against lower returns around the planned bed."""
+    box = np.array([0, 0, *plan["size_m"]])
+    mask = valid & inside_bounds(local[..., :2], box, margin=0.065) & (np.abs(local[..., 2]) <= min(tolerance, 0.016))
+    rows, cols = np.nonzero(mask)
+    points = xyz[mask]
+    try:
+        center, normal = fit_surface(points, np.column_stack((cols, rows)), min_points=16, min_spread_m=0.025)
+    except ValueError:
+        return None, 0
+    rms = float(np.sqrt(np.mean(((points - center) @ normal) ** 2)))
+    separation = (top_centers - center) @ normal
+    if (normal @ plane.normal < np.cos(np.deg2rad(7)) or rms > 0.009
+            or np.max(np.abs(separation - height)) > min(tolerance, 0.016)):
+        return None, 0
+    return BedPlane(center, normal, rms, 1.0), len(points)
+
+
+def calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance, *, plan):
+    """Register selected footprints and check their surrounding geometry in the fixed-scale layout."""
     seeds = [selected_seed(xyz, valid, slot, point) for slot, point in references]
     if len({seed.pixel for seed in seeds}) != len(seeds):
         raise ValueError("Use a different physical brick for each selected slot.")
@@ -97,20 +119,10 @@ def calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance):
             or any(seed.normal @ normal < np.cos(np.deg2rad(12)) for seed in seeds)):
         raise ValueError("The selected brick tops do not share one level plane. Check the clicks and brick placement.")
 
-    # Segment the full coplanar component so cropping cannot turn a table into a brick-sized patch.
+    # Keep whole components for shape checks. Only selected footprints contribute to the top refit.
     regions = top_regions(xyz, valid, seeds, center, normal)
     groups = [[j for j, other in enumerate(seeds) if region[other.pixel]] for region in regions]
-    union = np.logical_or.reduce(regions)
-    rows, cols = np.nonzero(union)
-    top_points = xyz[union]
-    try:
-        center, normal = fit_surface(top_points, np.column_stack((cols, rows)), min_points=9, min_spread_m=0.007)
-    except ValueError as error:
-        raise ValueError("The selected tops have too little connected depth to fit the plane.") from error
-    rms = float(np.sqrt(np.mean(((top_points - center) @ normal) ** 2)))
-    if rms > 0.009:
-        raise ValueError("The selected surfaces are too uneven to set the bedding plane.")
-    plane = BedPlane(center - height * normal, normal, rms, 1.0)
+    plane = BedPlane(center - height * normal, normal, 0.0, 1.0)
     basis_hint = x_hint if len(seeds) == 1 else np.eye(3)[np.argmin(np.abs(normal))]
     basis = plane.plan_pose(plane.center, (0, 0), basis_hint)[0][:, :2]
     bounds = np.asarray([seed.slot["bounds_m"] for seed in seeds])
@@ -118,19 +130,19 @@ def calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance):
     nominal = bounds[:, 2:] - bounds[:, :2]
     measured, sizes, directions = [], [], []
     for index, (seed, region, group) in enumerate(zip(seeds, regions, groups)):
-        if len(group) > 1:
-            # Register a shared top by its selected centers, then verify its combined footprint.
-            measured.append(xyz[seed.pixel] @ basis)
-            sizes.append(None)
-            continue
-        face_center, sides, long_direction = footprint(xyz, region, basis)
         expected = np.sort(nominal[index])
-        if np.any(np.abs(sides - expected) > np.maximum(0.018, expected * 0.22)):
+        if len(group) == 1:
+            face_center, sides, long_direction = footprint(xyz, region, basis)
+            if np.all(np.abs(sides - expected) <= np.maximum(0.018, expected * 0.22)):
+                measured.append(face_center)
+                sizes.append(sides)
+                directions.append(long_direction)
+                continue
+        if len(seeds) == 1:
             raise ValueError(f"{seed.slot['id']} measured {sides[1]*1000:.0f} × {sides[0]*1000:.0f} mm. "
                              "Pick the top of a matching brick with a visible outline.")
-        measured.append(face_center)
-        sizes.append(sides)
-        directions.append(long_direction)
+        measured.append(xyz[seed.pixel] @ basis)
+        sizes.append(None)
 
     measured = np.asarray(measured)
     if len(seeds) > 1:
@@ -144,33 +156,86 @@ def calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance):
             axis = long_direction if nominal[0, 0] > nominal[0, 1] else orthogonal
         rotation, offset = plane.plan_pose(basis @ measured[0], planned[0], basis @ (axis if axis[0] >= 0 else -axis))
 
+    local = xyz @ rotation + offset
+    # Visible perpendicular sides can give better centers than hand-clicked positions on a merged top.
+    used_sides = []
+    refined_centers = measured.copy()
+    for index, (box, size) in enumerate(zip(bounds, sizes)):
+        if size is not None:
+            continue
+        match = match_sides(local, valid, box, height, search=0.023)
+        if match is None or len({face.axis for face in match.faces}) != 2:
+            continue
+        side_mask = match.mask
+        if not any(np.count_nonzero(side_mask & mask) >= 0.25 * min(side_mask.sum(), mask.sum()) for mask in used_sides):
+            refined_centers[index] = ((np.r_[match.center, 0] - offset) @ rotation.T) @ basis
+            used_sides.append(side_mask)
+    if used_sides:
+        proposed_rotation, proposed_offset = align_centers(plane, basis, refined_centers, planned)
+        proposed_centers = ((refined_centers @ basis.T) @ proposed_rotation + proposed_offset)[:, :2]
+        original_centers = ((measured @ basis.T) @ proposed_rotation + proposed_offset)[:, :2]
+        if (np.linalg.norm(proposed_centers - planned, axis=1).max() <= 0.016
+                and np.linalg.norm(original_centers - planned, axis=1).max() <= 0.023):
+            rotation, offset, measured = proposed_rotation, proposed_offset, refined_centers
+            local = xyz @ rotation + offset
+
     error = np.linalg.norm(((measured @ basis.T) @ rotation + offset)[:, :2] - planned, axis=1)
     if error.max() > 0.023:
         raise ValueError("The selected brick centers do not match the plan spacing. Check the slot-to-brick pairs.")
-    points = xyz[valid] @ rotation + offset
-    for index, (seed, group) in enumerate(zip(seeds, groups)):
-        if len(group) > 1 and index == group[0]:
-            xy = (xyz[regions[index]] @ rotation + offset)[:, :2]
-            contained = np.zeros(len(xy), dtype=bool)
-            for part in bounds[group]:
-                contained |= ((xy >= part[:2] - 0.017) & (xy <= part[2:] + 0.017)).all(axis=1)
+    plan_bounds = np.array([slot["bounds_m"] for slot in plan["slots"]])
+    cropped = []
+    for index, (region, group, box) in enumerate(zip(regions, groups, bounds)):
+        if sizes[index] is None and index == group[0]:
+            xy = local[region, :2]
+            contained = np.logical_or.reduce([inside_bounds(xy, part, margin=0.017) for part in plan_bounds])
             if contained.mean() < 0.88:
-                raise ValueError("A common top extends outside the selected brick outlines. Select all touching bricks or use separate references.")
+                raise ValueError("The selected surface extends beyond the planned laying zone. Click the actual brick tops.")
+        cropped.append(region & inside_bounds(local[..., :2], box))
+    selected_top = np.logical_or.reduce(cropped)
+    rows, cols = np.nonzero(selected_top)
+    top_points = xyz[selected_top]
+    try:
+        center, normal = fit_surface(top_points, np.column_stack((cols, rows)), min_points=9, min_spread_m=0.007)
+    except ValueError as error:
+        raise ValueError("The selected footprints have too little connected top depth to fit the plane.") from error
+    rms = float(np.sqrt(np.mean(((top_points - center) @ normal) ** 2)))
+    if (rms > 0.009 or normal @ plane.normal < np.cos(np.deg2rad(7))
+            or np.max(np.abs((seed_centers - center) @ normal)) > 0.012):
+        raise ValueError("The depth in the selected footprints is too uneven to set the bedding plane.")
+    plane = BedPlane(center - height * normal, normal, rms, 1.0)
+    origin = -offset @ rotation.T
+    rotation, offset = plane.plan_pose(origin, (0, 0), rotation[:, 0])
+    local = xyz @ rotation + offset
+    bed, bed_samples = visible_bedding(xyz, valid, local, plan, plane, seed_centers, height, height_tolerance)
+    if bed is not None:
+        plane = bed
+        rotation, offset = plane.plan_pose(origin, (0, 0), rotation[:, 0])
+    seed_normal = np.cross(basis[:, 0], basis[:, 1])
+    centers_xyz = measured @ basis.T + np.outer(seed_centers @ seed_normal, seed_normal)
+    error = np.linalg.norm((centers_xyz @ rotation + offset)[:, :2] - planned, axis=1)
+    if error.max() > 0.023:
+        raise ValueError("The fitted bedding shifts the reference centers away from their planned slots.")
+    points = xyz[valid] @ rotation + offset
+    for seed in seeds:
         if measure_slot(points, seed.slot, height_tolerance)["state"] != "placed":
             raise ValueError(f"{seed.slot['id']} has too little usable depth across its planned footprint. Check the click and camera view.")
 
     details = {"slot_ids": [seed.slot["id"] for seed in seeds], "height_mm": round(1000 * height, 1),
+               "fit_method": "Brick tops and measured bedding" if bed is not None else "Brick tops",
                "top_rms_mm": round(1000 * rms, 1), "max_center_error_mm": round(1000 * float(error.max()), 1),
+               "bedding_samples": bed_samples,
                "bricks": [{"slot_id": seed.slot["id"], "samples": int(region.sum()),
                            "size_mm": None if size is None else [round(1000 * float(value), 1) for value in size[::-1]]}
-                          for seed, region, size in zip(seeds, regions, sizes)]}
+                          for seed, region, size in zip(seeds, cropped, sizes)]}
+    if bed is not None:
+        details["bed_rms_mm"] = round(1000 * bed.rms_m, 1)
     return plane, rotation, offset, details
 
 
-def calibrate_from_bricks(xyz, valid, references, x_hint, height_tolerance):
+def calibrate_from_bricks(xyz, valid, references, x_hint, height_tolerance, *, plan):
     """Prefer complete tops; fall back to side measurements anchored by nearby bedding."""
     try:
-        return calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance)
+        return calibrate_from_tops(xyz, valid, references, x_hint, height_tolerance, plan=plan)
     except ValueError as top_error:
         try:
             return _calibrate_from_sides(xyz, valid, references, x_hint, height_tolerance)

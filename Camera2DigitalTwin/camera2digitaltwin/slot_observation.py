@@ -13,6 +13,7 @@ from .plan import brick_type, placement_target
 
 NOMINAL_SIDES_M = {"square": np.array([0.10, 0.10]), "long": np.array([0.10, 0.20])}
 CENTER_TOLERANCE_M = 0.016
+OBSTRUCTION_SUPPORT = 0.10
 FOOTPRINT_GRID = np.array([(x, y) for x in (-0.4, -0.2, 0, 0.2, 0.4) for y in (-0.4, -0.2, 0, 0.2, 0.4)])
 
 
@@ -34,6 +35,16 @@ class MeasuredBrick:
 
     def contains(self, points, margin=0.0):
         return (np.abs((points - self.center) @ self.axes) <= self.size / 2 + margin).all(axis=-1)
+
+    def intersects(self, box):
+        # Check the two bed axes and the two brick axes for positive-area overlap.
+        half = self.size / 2
+        box_half = (box[2:] - box[:2]) / 2
+        delta = self.center - box[:2] - box_half
+        axes = self.axes
+        extents = np.abs(axes)
+        return ((np.abs(delta) + 1e-9 < box_half + extents @ half).all()
+                and (np.abs(delta @ axes) + 1e-9 < half + box_half @ extents).all())
 
     def summary(self, ident):
         return {"id": ident, "center_xy_m": self.center.tolist(), "size_xy_m": self.size.tolist(),
@@ -127,8 +138,10 @@ def free_side_bricks(xyz, valid, height, available):
                                 height, kind, side.mask, side_faces=len(side.faces))
 
 
-def observe_layout(xyz, valid, slots, tolerance):
+def observe_layout(xyz, valid, slots, tolerance, *, size_m, rgb_outlines=()):
     xy, z = xyz[..., :2], xyz[..., 2]
+    bed = np.array([0.0, 0.0, *size_m])
+    inside = in_bounds(xy, bed)
     height = float(np.median([slot["height_m"] for slot in slots]))
     raised = valid & (z > tolerance)
     top = raised & (np.abs(z - height) <= tolerance)
@@ -136,37 +149,46 @@ def observe_layout(xyz, valid, slots, tolerance):
     _, labels = cv2.connectedComponents(top_surface.astype(np.uint8), connectivity=8)
     bounds = np.asarray([slot["bounds_m"] for slot in slots])
     centers = (bounds[:, :2] + bounds[:, 2:]) / 2
-    interiors = [in_bounds(xy, box, margin=-0.007) for box in bounds]
-    points = xyz[valid]
+    interiors = [inside & in_bounds(xy, box, margin=-0.007) for box in bounds]
+    points = xyz[valid & inside]
     observations = [measure_slot(points, slot, tolerance) for slot in slots]
     overlaps = [dict(zip(*np.unique(labels[area & top_surface], return_counts=True))) for area in interiors]
-    stray = [np.count_nonzero(area & raised & ~top) >= 3 for area in interiors]
+    off_top = raised & ~top
+    stray = [np.count_nonzero(area & off_top) >= 3 for area in interiors]
 
     # A recognizable single brick owns its top, even when the samples touch
     # multiple footprints. Split a larger shared surface only with strong slot support.
-    bricks, shared, known_top_labels = [], {}, set()
-    for label in np.flatnonzero(np.bincount(labels.ravel()) >= 8):
-        if label == 0:
+    bricks, shared, shared_rgb, known_top_labels = [], {}, set(), set()
+    counts = np.bincount(labels.ravel())
+    nearby = top_surface & in_bounds(xy, bed, margin=0.025)
+    for label in np.unique(labels[nearby]):
+        if counts[label] < 8:
             continue
         mask = labels == label
         brick = fitted_brick(xyz, mask, height, label)
+        supported = [i for i, overlap in enumerate(overlaps) if observations[i]["state"] == "placed"
+                     and not stray[i] and overlap.get(label, 0) >= 0.8 * max(1, sum(overlap.values()))]
+        rgb_split = (len(supported) >= 2 and all(slots[i]["id"] in rgb_outlines for i in supported)
+                     and (brick is None or not any(aligned(brick, slots[i], centers[i]) for i in supported)))
+        if len(supported) >= 2 and (brick is None or rgb_split):
+            top_xy = xy[mask]
+            contained = np.logical_or.reduce([in_bounds(top_xy, bounds[i], margin=0.012) for i in supported])
+            if contained.mean() >= 0.93:
+                shared.update({i: label for i in supported})
+                if rgb_split:
+                    shared_rgb.update(supported)
+                known_top_labels.add(label)
+                continue
         if brick is not None:
             bricks.append(brick)
             known_top_labels.add(label)
-            continue
-        supported = [i for i, overlap in enumerate(overlaps) if observations[i]["state"] == "placed"
-                     and not stray[i] and overlap.get(label, 0) >= 0.8 * max(1, sum(overlap.values()))]
-        if len(supported) < 2:
-            continue
-        contained = np.logical_or.reduce([in_bounds(xy[mask], bounds[i], margin=0.012) for i in supported])
-        if contained.mean() >= 0.93:
-            for i in supported:
-                shared[i] = label
-            known_top_labels.add(label)
 
     assigned = {}
-    unassigned = []
+    unassigned, outside = [], []
     for brick in bricks:
+        if not brick.intersects(bed):
+            outside.append(brick)
+            continue
         choices = [i for i, slot in enumerate(slots) if i not in assigned and i not in shared and not stray[i]
                    and observations[i]["state"] == "placed" and aligned(brick, slot, centers[i])
                    and overlaps[i].get(brick.label, 0) >= 0.7 * max(1, sum(overlaps[i].values()))]
@@ -177,6 +199,7 @@ def observe_layout(xyz, valid, slots, tolerance):
 
     # Test side hypotheses together so overlapping side samples cannot count twice.
     side_hits = []
+    bed_top = xy[inside & top_surface]
     for i, slot in enumerate(slots):
         if i in assigned or i in shared:
             continue
@@ -184,9 +207,12 @@ def observe_layout(xyz, valid, slots, tolerance):
         if side is None:
             continue
         target = placement_target(slot)
-        side_hits.append((i, MeasuredBrick(side.center, np.asarray(target["size_xy_m"]),
-                                          side.yaw + np.deg2rad(target["yaw_deg"]), slot["height_m"],
-                                          brick_type(slot), side.mask, side_faces=len(side.faces))))
+        brick = MeasuredBrick(side.center, np.asarray(target["size_xy_m"]),
+                              side.yaw + np.deg2rad(target["yaw_deg"]), slot["height_m"],
+                              brick_type(slot), side.mask, side_faces=len(side.faces))
+        # The slot search extends past the perimeter. Require in-bed evidence before using its fit.
+        if brick.intersects(bed) and ((brick.mask & inside).any() or brick.contains(bed_top).any()):
+            side_hits.append((i, brick))
     side_hits.sort(key=lambda item: (-item[1].side_faces, np.linalg.norm(item[1].center - centers[item[0]])))
     side_used = []
     for i, side in side_hits:
@@ -200,8 +226,7 @@ def observe_layout(xyz, valid, slots, tolerance):
         if any(np.count_nonzero(previous.mask & side.mask) >= 0.25 * min(previous.mask.sum(), side.mask.sum())
                or np.linalg.norm(previous.center - side.center) < 0.026 for previous in side_used):
             continue
-        remaining_stray = interiors[i] & raised & ~top & ~side.mask
-        if np.count_nonzero(remaining_stray) >= 3:
+        if np.count_nonzero(interiors[i] & off_top & ~side.mask) >= 3:
             continue
         side_used.append(side)
         # A partial top and its matching sides describe one measured object.
@@ -212,15 +237,16 @@ def observe_layout(xyz, valid, slots, tolerance):
             unassigned.append(side)
 
     available = valid & (z > 0.012) & (z <= height + tolerance)
-    used = [*assigned.values(), *unassigned]
+    used = [*assigned.values(), *unassigned, *outside]
     for brick in used:
         available[available] &= ~brick.contains(xy[available], margin=0.012)
     for i in shared:
         available &= ~in_bounds(xy, bounds[i], margin=0.012)
     for brick in free_side_bricks(xyz, valid, height, available):
-        if not any(np.linalg.norm(brick.center - other.center) < 0.035 or
-                   np.count_nonzero(brick.mask & other.mask) >= 0.25 * min(brick.mask.sum(), other.mask.sum())
-                   for other in used):
+        if brick.intersects(bed) and not any(
+                np.linalg.norm(brick.center - other.center) < 0.035 or
+                np.count_nonzero(brick.mask & other.mask) >= 0.25 * min(brick.mask.sum(), other.mask.sum())
+                for other in used):
             unassigned.append(brick)
             used.append(brick)
 
@@ -232,13 +258,22 @@ def observe_layout(xyz, valid, slots, tolerance):
             if found.side_faces:
                 result["side_faces"] = found.side_faces
         elif i in shared:
-            result.update(state="placed", evidence="shared_top")
+            result.update(state="placed", evidence="shared_rgb" if i in shared_rgb else "shared_top")
         elif any(obstructs(brick, bounds[i]) for brick in unassigned):
-            result["state"] = "misplaced"
-        elif (stray[i] or any(obstructs(brick, bounds[i]) for brick in assigned.values())
-              or any(label not in known_top_labels and count >= 3 for label, count in overlaps[i].items())):
-            result["state"] = "blocked"
+            result.update(state="misplaced", reason="A measured brick overlaps this slot and fails the planned fit.")
+        elif any(obstructs(brick, bounds[i]) for brick in assigned.values()):
+            result.update(state="blocked", reason="A measured brick from another slot overlaps this footprint.")
+        elif result["off_height_support"] >= OBSTRUCTION_SUPPORT:
+            result.update(state="blocked", reason="Depth shows raised material between or above the expected surfaces.")
         elif result["state"] == "placed":
-            result["state"] = "review"
+            result.update(state="review", reason="Depth shows a surface at brick height with an unresolved footprint.")
+        elif (result["top_support"] >= OBSTRUCTION_SUPPORT
+              and any(label not in known_top_labels and count >= 3 for label, count in overlaps[i].items())):
+            localized = any(label not in known_top_labels and count >= max(3, 0.5 * counts[label])
+                            for label, count in overlaps[i].items())
+            if localized:
+                result.update(state="blocked", reason="Depth shows a localized raised object with an unrecognized footprint.")
+            else:
+                result.update(state="review", reason="Part of the footprint has brick-height depth with an unresolved outline.")
     unassigned.sort(key=lambda brick: (brick.center[1], brick.center[0]))
     return observations, [brick.summary(f"loose-{i}") for i, brick in enumerate(unassigned, start=1)]

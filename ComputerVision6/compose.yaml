@@ -9,7 +9,7 @@
 #
 # Host networking: the container uses the PC's own network, so it reaches the VPU (also on a
 # link-local 169.254.x.x address) exactly like a program started on the PC. The page is served on
-# 127.0.0.1:8090 of the PC only. (Docker Desktop on macOS: use the cv6-mac service below.)
+# 127.0.0.1:8090 of the PC only. (Docker Desktop on Windows or macOS: use cv6-mac.)
 services:
   cv6:
     build: .
@@ -37,7 +37,7 @@ services:
     restart: "no"
     stop_signal: SIGINT
 
-  # macOS / Windows Docker Desktop (no host networking): docker compose --profile mac up --build cv6-mac
+  # Windows PowerShell or macOS with Docker Desktop: docker compose up --build cv6-mac
   cv6-mac:
     profiles: ["mac"]
     build: .

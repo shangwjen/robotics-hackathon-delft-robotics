@@ -12,6 +12,7 @@ from .markers import enhance_intensity
 from .observe import Analyzer, frameshape, gray_preview, measure_slot
 from .plan import next_placement
 from .preview import draw_registered_rgb, rgb_image
+from .rgb_edges import outlined_slots
 from .rgb_geometry import RgbBedProjection, load_rgb_geometry
 from .scheduler import SlotScheduler
 from .slot_observation import observe_layout
@@ -290,7 +291,7 @@ class CaptureWorkflow:
             used.add(slot_id)
             selected.append((slots[slot_id], point))
         plane, rotation, offset, details = calibrate_from_bricks(
-            xyz, valid, selected, self.settings["bed_x_axis_xyz"], self.settings["height_tolerance_m"])
+            xyz, valid, selected, self.settings["bed_x_axis_xyz"], self.settings["height_tolerance_m"], plan=self.plan)
         return Calibration(plane, None, rotation, offset, details)
 
     def evaluate_latest(self, frame):
@@ -319,14 +320,29 @@ class CaptureWorkflow:
             if np.linalg.norm(capture.rgb_corners - calibration.rgb_corners, axis=1).max() > 6:
                 raise ValueError("The RGB edge marker moved. Reset calibration and capture again.")
         local_xyz = xyz @ calibration.rotation + calibration.offset
-        slots, unassigned = observe_layout(local_xyz, valid, self.plan["slots"], self.settings["height_tolerance_m"])
+        rgb_outlines, rgb_status = self._rgb_outlines(capture, calibration)
+        slots, unassigned = observe_layout(local_xyz, valid, self.plan["slots"], self.settings["height_tolerance_m"],
+                                           size_m=self.plan["size_m"], rgb_outlines=rgb_outlines)
         capture.evaluation = {"slots": slots, "placed_count": sum(slot["state"] == "placed" for slot in slots),
                               "empty_count": sum(slot["state"] == "empty" for slot in slots),
                               "review_count": sum(slot["state"] not in ("empty", "placed") for slot in slots),
                               "placement": next_placement(self.plan["slots"], slots),
+                              "rgb_edges": {"status": rgb_status,
+                                            "confirmed_count": sum(slot.get("evidence") == "shared_rgb" for slot in slots)},
                               "unassigned_bricks": unassigned}
         self._registered_preview(capture, slots)
+        # The scheduler consumes observations after the depth result is complete.
         self.scheduler.observe(capture.id, capture.frame.get("depth_frame_id"), slots)
+
+    def _rgb_outlines(self, capture, calibration):
+        if "rgb" not in capture.previews:
+            return (), "missing_rgb"
+        if (capture.frame.get("rgb_skew_ms") or 0) > 400:
+            return (), "stale_rgb"
+        if self.rgb_geometry is None or self.rgb_geometry.image_size_px != tuple(capture.previews["rgb"].shape[1::-1]):
+            return (), "missing_geometry"
+        pose = calibration.rotation, calibration.offset
+        return outlined_slots(rgb_image(capture.frame), self.rgb_geometry, pose, self.plan), "checked"
 
     def _registered_preview(self, capture, slots):
         if self.calibration is None or "rgb" not in capture.previews:

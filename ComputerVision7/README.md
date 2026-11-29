@@ -1,6 +1,6 @@
 # ComputerVision7 - wrist brick alignment
 
-A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. It runs on Ubuntu and you use it in a browser at `http://localhost:8090`. You don't need Node.js, ROS or Docker.
+A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. Run it with Docker Compose or directly with Python on Ubuntu.
 
 **It never moves the robot.** The result is a proposed correction for you to review, shown on the page and saved as JSON.
 
@@ -9,7 +9,35 @@ O3R222 frame ──► Capture ──► Detect bricks ──► select brick �
  (live / recorded / simulated)   OpenCV + depth   (operator)       calibration + TCP + robot pose
 ```
 
-## Quick start (Ubuntu 22.04 / 24.04, or WSL2)
+## Docker Compose from Ubuntu on Windows (WSL2)
+
+Start Docker Desktop in Linux-container mode and enable WSL integration for Ubuntu. From the repository root in Ubuntu, run the following.
+
+```bash
+cd ComputerVision7
+docker compose up --build
+```
+
+Open [http://127.0.0.1:8097/](http://127.0.0.1:8097/) in your Windows browser. The default mode is simulation. Press Ctrl+C to stop it. On subsequent runs, `docker compose up` reuses the built image.
+
+```bash
+WBA_MODE=live docker compose up       # wrist camera
+WBA_MODE=replay docker compose up     # bundled depth captures
+```
+
+Live mode uses the configured VPU `169.254.139.12`, wrist depth on `port4`, and wrist RGB on `port2`. Set the heads to **RUN** and make sure the container can reach the VPU. Override these settings with `IFM3D_IP`, `WBA_CAMERA_PORT`, or `WBA_RGB_PORT`. Use `WBA_RGB_PORT=none` for depth only. `WBA_WEB_PORT` changes the browser port, and `WBA_REPLAY` selects a replay path under `data/`.
+
+Put `calib_wrist.json` and `tcp.json` in `config/` to supply measured robot-coordinate calibration. The app saves captures and results to `data/captures/` and `results/` on the host. The image includes the ifm SDK and OpenCV. The optional YOLO setup below applies to the native Python environment.
+
+If Docker reports `error getting credentials` while resolving the base image, test `docker pull python:3.11.18-slim-bookworm` first. From the Ubuntu shell, a temporary anonymous Docker Hub configuration can isolate a broken credential helper for this public image build.
+
+```bash
+cv7_docker_config=$(mktemp -d)
+printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$cv7_docker_config/config.json"
+DOCKER_CONFIG="$cv7_docker_config" docker compose up --build
+```
+
+## Native quick start (Ubuntu 22.04 / 24.04, or WSL2)
 
 ```bash
 sudo apt install python3 python3-venv          # once

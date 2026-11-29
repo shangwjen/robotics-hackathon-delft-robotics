@@ -1,13 +1,12 @@
 "use strict";
 
-const observedOutline = {empty: "#82a6be", pending: "#a1b5e3", review: "#f18484", unknown: "#f18484",
+const observedOutline = {empty: "#82a6be", pending: "#a1b5e3", review: "#edc493", unknown: "#edc493",
   misplaced: "#f18484", blocked: "#f18484"};
 const solidColors = {
   placed: ["#52ce9d", "#368669", "#2a6855"],
-  in_transit: ["#508ce9", "#3766af", "#284a83"],
-  next_up: ["#8cdbf5", "#599fb8", "#417e93"],
   unassigned: ["#c395e0", "#8c63aa", "#694985"],
 };
+const scheduleColors = {next_up: "#8cdbf5", in_transit: "#508ce9"};
 
 class TwinOverlay {
   constructor(canvas) {
@@ -17,6 +16,8 @@ class TwinOverlay {
     this.stateKey = "";
     this.observations = new Map();
     this.steps = new Map();
+    this.scheduleColors = new Map();
+    this.scheduleKey = "";
     this.unassigned = [];
     this.showPlan = true;
     this.showObserved = true;
@@ -115,13 +116,8 @@ class TwinOverlay {
     this.requestDraw();
   }
 
-  setScene(plan, schedule, observed, unassigned = []) {
+  setScene(plan, observed, unassigned = []) {
     const states = new Map(observed.map(slot => [slot.id, slot.state]));
-    for (const slot of schedule) {
-      const sensed = states.get(slot.id);
-      const uncertain = ["empty", "placed"].includes(slot.status) && ["review", "unknown"].includes(sensed);
-      states.set(slot.id, uncertain ? sensed : slot.status);
-    }
     const key = JSON.stringify([Array.from(states), unassigned]);
     if (this.plan === plan && this.stateKey === key) return;
     this.plan = plan;
@@ -130,6 +126,16 @@ class TwinOverlay {
     this.steps = new Map((plan?.placement_sequence ?? plan?.slots.map(slot => slot.id) ?? [])
       .map((id, index) => [id, index + 1]));
     this.unassigned = unassigned;
+    this.requestDraw();
+  }
+
+  setSchedule(slots) {
+    const colors = slots.filter(slot => scheduleColors[slot.status])
+      .map(slot => [slot.id, scheduleColors[slot.status]]);
+    const key = JSON.stringify(colors);
+    if (key === this.scheduleKey) return;
+    this.scheduleKey = key;
+    this.scheduleColors = new Map(colors);
     this.requestDraw();
   }
 
@@ -198,7 +204,7 @@ class TwinOverlay {
         ctx.lineWidth = 3;
         ctx.strokeStyle = "#101519";
         ctx.strokeText(text, px, y);
-        ctx.fillStyle = "#e5eeee";
+        ctx.fillStyle = (i === 1 && this.scheduleColors.get(box.id)) || "#e5eeee";
         ctx.fillText(text, px, y);
       });
       painted.push({x: px, y: py, half, lines: texts.length});
@@ -309,8 +315,6 @@ class TwinOverlay {
       }
       if (id === this.selectedSlot || this.referenceSlots.has(id)) {
         path(top);
-        ctx.fillStyle = "#56c5e03c";
-        ctx.fill();
         ctx.strokeStyle = "#78d9f2";
         ctx.lineWidth = 2.5;
         ctx.stroke();

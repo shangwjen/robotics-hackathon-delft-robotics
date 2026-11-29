@@ -22,7 +22,7 @@ nav { justify-content: flex-start; } a { color: #a6e6c8; text-underline-offset: 
 #captureSteps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
 #message { min-height: 1.2em; }
 #message[data-error="true"] { color: #f2a8a4; }
-#nextPlacement { margin-top: 7px; color: #bcead5; font-weight: 600; }
+#nextPlacement { margin-top: 7px; color: #bcead5; font-size: 13px; font-weight: 600; }
 #nextPlacement[data-state="review"] { color: #edc493; }
 .views, .diagnostics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 14px; align-items: start; }
 .diagnostics { margin-top: 14px; }
@@ -65,7 +65,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .placed { background: #52ce9d; }
 .empty { background: #82a6be; }
 .selected { background: #78d9f2; }
-.review { background: #f18484; }
+.review { background: #edc493; }
+.obstructed { background: #f18484; }
 .in-transit { background: #508ce9; }
 .next-up { background: #8cdbf5; }
 .unassigned { background: #c395e0; }
@@ -73,7 +74,8 @@ tbody tr:last-child td { border-bottom: 0; }
 #slotSchedule summary { cursor: pointer; font-weight: 650; }
 #scheduleMessage, #simulateStep { margin-top: 8px; }
 .slot-table { max-height: 260px; overflow: auto; margin-top: 6px; }
-#scheduleSlots [data-state="next_up"], #scheduleSlots [data-state="in_transit"] { color: #8fdbee; }
+#scheduleSlots [data-state="next_up"] { color: #8cdbf5; }
+#scheduleSlots [data-state="in_transit"] { color: #508ce9; }
 #scheduleSlots [data-state="placed"] { color: #a6e6c8; }
 #scheduleSlots [data-state="misplaced"] { color: #edc493; }
 #scheduleSlots [data-state="blocked"] { color: #f18484; }
@@ -84,6 +86,8 @@ dialog::backdrop { background: #080c10bc; }
 .marker-images figcaption { margin-bottom: 6px; }
 .marker-images img { display: block; width: 100%; height: auto; background: #0a0d10; }
 #markerDepth { cursor: crosshair; image-rendering: pixelated; }
+#referenceCount { margin-bottom: 8px; }
+#referenceCount[data-ready="true"] { color: #a6e6c8; font-weight: 600; }
 #linkedReferences { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
 #linkedReferences:empty { display: none; }
 .brick-depth { position: relative; margin-top: 12px; background: #0a0d10; }
@@ -116,7 +120,6 @@ dialog::backdrop { background: #080c10bc; }
       <button type="button" id="clearCalibration" disabled>Reset calibration</button>
     </div>
     <p id="message" role="status">Connecting…</p>
-    <p id="nextPlacement" role="status" hidden></p>
     <p id="calibrationDetail" class="muted" hidden></p>
   </section>
   <div class="views">
@@ -143,6 +146,7 @@ dialog::backdrop { background: #080c10bc; }
         <label><input type="checkbox" id="showObserved" checked> As performed</label>
         <label><input type="checkbox" id="showAxes" checked> Axes</label>
       </div>
+      <p id="referenceCount" class="muted" role="status" hidden></p>
       <div id="linkedReferences" aria-label="Linked reference bricks"></div>
       <div class="schematic" id="schematic">
         <canvas id="overlay" tabindex="0" aria-label="Interactive three-dimensional comparison of planned and observed brick placements"
@@ -155,14 +159,18 @@ dialog::backdrop { background: #080c10bc; }
       </div>
       <p id="schematicHint" class="muted"></p>
       <div class="legend">
-        <span><b class="empty"></b>Empty slot</span><span><b class="next-up"></b>Next up</span>
-        <span><b class="in-transit"></b>In transit</span><span><b class="placed"></b>Placed</span>
-        <span><b class="review"></b>Blocked, misplaced or needs review</span><span><b class="unassigned"></b>Unassigned brick</span>
+        <span><b class="empty"></b>Empty slot</span><span><b class="placed"></b>Depth verified</span>
+        <span><b class="obstructed"></b>Blocked or misplaced</span><span><b class="review"></b>Depth inconclusive</span>
+        <span><b class="unassigned"></b>Unassigned brick</span>
         <span><b class="selected"></b>Reference slot</span>
       </div>
       <details id="slotSchedule" open>
         <summary>Slot schedule</summary>
+        <p id="nextPlacement" role="status" hidden></p>
         <p id="scheduleMessage" class="muted" role="status"></p>
+        <div class="legend">
+          <span><b class="next-up"></b>Next up (#)</span><span><b class="in-transit"></b>In transit (#)</span>
+        </div>
         <button type="button" id="simulateStep" hidden>Simulate next step</button>
         <div class="slot-table">
           <table>
@@ -217,6 +225,7 @@ let installedMarkers = {}, preferredView = null, lastPreview = null;
 let lastLogKey = "", lastMarkerKey = "", lastScheduleKey = "";
 let showCapture = null, busy = false, busyMessage = "", actionError = "", operation = 0;
 const references = new Map();
+const recommendedReferences = 3;
 let referenceCapture = null, referenceKey = "";
 const brickDialog = byId("brickDialog"), brickDepth = byId("brickDepth");
 const slotPopup = byId("slotPopup");
@@ -543,18 +552,19 @@ function drawSlotPopup(workflow) {
   const [x0, y0, x1, y1] = slot.bounds_m;
   const mm = x => (x * 1000).toFixed(1);
   const center = schedule?.bottom_center_m || [(x0 + x1) / 2, (y0 + y1) / 2, 0];
-  const state = schedule?.status === "empty" && ["unknown", "review"].includes(schedule.observation)
-    ? "Unverified" : slotLabels[schedule?.status || depth?.state] || "Not checked";
+  const pct = value => Number.isFinite(value) ? `${Math.round(value * 100)}%` : "—";
   const values = [
-    ["Status", state],
+    ["Depth result", depth ? slotLabels[depth.state] : "Not checked"],
+    ...(depth?.reason ? [["Reason", depth.reason]] : []),
+    ...(depth ? [["Depth coverage", pct(depth.coverage)], ["Bedding support", pct(depth.bed_support)],
+      ["Brick-height support", pct(depth.top_support)]] : []),
+    ["Schedule status", slotLabels[schedule?.status] || "—"],
     ["Plan step", schedule?.step ?? "—"],
     ["Brick", `${slot.kind === "square" ? "Square" : "Long"} · ${schedule?.size_xy_m?.map(x => Math.round(x * 1000)).join(" × ")
       || [x1 - x0, y1 - y0].map(x => Math.round(x * 1000)).join(" × ")} mm`],
     ["Bed target", `X ${mm(center[0])}, Y ${mm(center[1])}, Z ${mm(center[2])} mm`],
     ["Yaw / pitch / roll", [schedule?.yaw_deg ?? slot.yaw_deg ?? 0, schedule?.pitch_deg ?? 0,
       schedule?.roll_deg ?? 0].map(angle => `${angle}°`).join(" / ")],
-    ["Depth result", depth ? slotLabels[depth.state] : "Not checked"],
-    ["Depth coverage", depth ? `${Math.round(depth.coverage * 100)}%` : "Not checked"],
     ["Positioning quality", schedule?.positioning_quality_score ?? "Not scored"],
   ];
   if (depth?.evidence === "sides") {
@@ -563,6 +573,8 @@ function drawSlotPopup(workflow) {
     values.push(["Depth evidence", "Brick top"]);
   } else if (depth?.evidence === "shared_top") {
     values.push(["Depth evidence", "Shared top across slots"]);
+  } else if (depth?.evidence === "shared_rgb") {
+    values.push(["Depth evidence", "Shared depth top with RGB seams"]);
   }
   if (depth?.center_xy_m) {
     values.push(["Measured center", `X ${mm(depth.center_xy_m[0])}, Y ${mm(depth.center_xy_m[1])} mm`]);
@@ -593,17 +605,23 @@ function drawStatus(status) {
   const scheduler = status.workflow?.scheduler;
   const plane = capture?.plane;
   const reference = capture?.reference;
+  const hasDepth = Boolean(capture?.preview_views.includes("depth"));
   if ((capture?.id ?? null) !== referenceCapture) {
     referenceCapture = capture?.id ?? null;
     references.clear();
     if (brickDialog.open) brickDialog.close();
   }
   const linked = [...references.keys()];
-  const refIds = calibration?.slot_ids || linked;
-  overlay.setReferences(refIds);
+  overlay.setReferences(calibration ? [] : linked);
+  const counter = byId("referenceCount");
+  counter.hidden = Boolean(calibration) || !hasDepth;
   const picksKey = JSON.stringify([Boolean(calibration), linked]);
   if (picksKey !== referenceKey) {
     referenceKey = picksKey;
+    const ready = linked.length >= recommendedReferences;
+    const count = `${linked.length} reference ${linked.length === 1 ? "brick" : "bricks"} linked`;
+    counter.dataset.ready = String(ready);
+    counter.textContent = `${count} · ${ready ? "Ready to calibrate" : `${recommendedReferences} recommended`}`;
     byId("linkedReferences").replaceChildren(...(calibration ? [] : linked.map(slot => {
       const remove = document.createElement("button");
       remove.type = "button";
@@ -645,7 +663,6 @@ function drawStatus(status) {
   drawMarkers((frozen || status).marker_diagnostics || []);
   drawLogs(status.logs);
 
-  const hasDepth = Boolean(capture?.preview_views.includes("depth"));
   byId("captureFrame").disabled = busy || !status.can_capture;
   byId("detectPlanes").hidden = Boolean(calibration);
   byId("detectPlanes").disabled = busy || !hasDepth || Boolean(calibration);
@@ -667,7 +684,7 @@ function drawStatus(status) {
     ? "After adding or removing bricks, click Capture, then Evaluate layout."
     : "Click Evaluate layout to check this capture with the saved calibration.";
   else if (!hasDepth) guide = "Capture the depth view with your reference bricks in place.";
-  else if (linked.length) guide = `${linked.length} linked. Add another reference or click Calibrate from brick tops.`;
+  else if (linked.length) guide = "Link more brick tops or calibrate with the current selection.";
   else guide = "Choose a placed slot on the right, then click the matching physical brick top in the depth map.";
   byId("message").dataset.error = String(Boolean(actionError || (!capture && status.error)));
   byId("message").textContent = actionError || (busy ? busyMessage : (!capture && status.error) || guide);
@@ -675,16 +692,25 @@ function drawStatus(status) {
   byId("calibrationDetail").textContent = calibration?.slot_ids
     ? `${calibration.slot_ids.join(", ")} · ${calibration.fit_method || "Brick tops"} · bedding ${calibration.height_mm} mm below tops`
       + ` · ${calibration.bed_rms_mm ?? calibration.top_rms_mm} mm fit RMS`
+      + (calibration.max_center_error_mm == null ? "" : ` · ${calibration.max_center_error_mm} mm max center error`)
+      + (calibration.bedding_samples ? ` · ${calibration.bedding_samples.toLocaleString()} bedding samples`
+        : calibration.bedding_samples === 0 ? " · Bedding height inferred from the tops" : "")
     : calibration ? `Reference ${calibration.slot_id} · ${calibration.measured_distance_mm} mm from marker` : "";
 
   const rate = status.update_hz ? ` · ${status.update_hz} updates/s` : "";
   byId("frame").textContent = frozen ? `Capture ${capture.id}` : status.fresh ? `Live ${status.sequence}${rate}` : "";
   drawPreview(status, frozen);
   const unassigned = evaluation?.unassigned_bricks || [];
-  overlay.setScene(plan, scheduler?.slots || [], evaluation?.slots || [], unassigned);
+  overlay.setScene(plan, evaluation?.slots || [], unassigned);
+  overlay.setSchedule(scheduler?.slots || []);
   byId("showObserved").disabled = !evaluation;
   const looseHint = unassigned.length ? ` ${unassigned.length} unassigned ${unassigned.length === 1 ? "brick" : "bricks"}.` : "";
-  byId("schematicHint").textContent = `Click a slot for details. # marks the laying order.${looseHint}`;
+  const rgb = evaluation?.rgb_edges;
+  const rgbHint = {checked: ` RGB seams supported ${rgb?.confirmed_count ?? 0} slot(s).`,
+    missing_rgb: " Depth only. The capture has no RGB frame.",
+    stale_rgb: " Depth only. The RGB and depth frames arrived too far apart.",
+    missing_geometry: " RGB seam checks require a matching 3D RGB/depth calibration."}[rgb?.status] || "";
+  byId("schematicHint").textContent = `Click a slot for depth and schedule details. # marks the laying order.${looseHint}${rgbHint}`;
 }
 
 json("/api/markers").then(({markers}) => {

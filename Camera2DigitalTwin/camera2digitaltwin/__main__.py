@@ -200,6 +200,8 @@ class Monitor:
                 result = capture.evaluation
                 message = (f"Capture {capture.id} · saved calibration · {result['placed_count']} laid"
                            f" · {result['empty_count']} empty · {result['review_count']} need review.")
+                if result["rgb_edges"]["status"] == "checked":
+                    message += f" RGB seams supported {result['rgb_edges']['confirmed_count']} slots."
             elif action == "simulate":
                 if self.args.mode != "demo":
                     raise ValueError("Scheduler simulation is available in demo mode.")

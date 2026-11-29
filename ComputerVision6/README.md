@@ -1,12 +1,39 @@
 # ComputerVision6 - wrist brick alignment
 
-A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. It runs on Ubuntu and you use it in a browser at `http://localhost:8090`. You don't need Node.js or ROS. You can run it directly with Python or in Docker (see below).
+A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. Run it with Docker Desktop on Windows, or with Docker or Python on Ubuntu. The dashboard opens in a browser at `http://localhost:8090`.
 
 **It never moves the robot.** The result is a proposed correction for you to review, shown on the page and saved as JSON.
 
 ```
 O3R222 frame ──► Capture ──► Detect bricks ──► select brick ──► Calculate correction ──► JSON
  (live / recorded / simulated)   OpenCV + depth   (operator)       calibration + TCP + robot pose
+```
+
+## Quick start with Docker Desktop on Windows
+
+Start Docker Desktop in Linux-container mode. Open Windows PowerShell at the repository root and run the Desktop service.
+
+```powershell
+Set-Location .\ComputerVision6
+docker compose up --build cv6-mac
+```
+
+Open [http://127.0.0.1:8090/](http://127.0.0.1:8090/) to use the simulator. For the live camera, set these variables before running the same Compose command. The container needs a route to the VPU.
+
+```powershell
+$env:IFM3D_IP = '169.254.139.12'
+$env:WBA_MODE = 'live'
+docker compose up --build cv6-mac
+```
+
+If Docker reports `error getting credentials` while fetching `python:3.12`, try the build with a temporary configuration for an anonymous Docker Hub pull.
+
+```powershell
+$cv6DockerConfig = Join-Path $env:TEMP ('cv6-docker-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $cv6DockerConfig | Out-Null
+'{"auths":{"https://index.docker.io/v1/":{}}}' |
+    Set-Content -LiteralPath (Join-Path $cv6DockerConfig 'config.json') -Encoding ascii
+docker --config $cv6DockerConfig compose up --build cv6-mac
 ```
 
 ## Quick start with Docker (the Linux PC with the camera)
@@ -217,7 +244,7 @@ Other modes:
 - Replay of saved frames: `WBA_MODE=replay WBA_REPLAY=data/captures docker compose up --build`
 - Run the tests in the image: `docker compose run --rm --entrypoint python cv6 -m pytest -q`. This needs pytest; otherwise use `-m unittest discover -s tests`.
 
-Docker Desktop on macOS or Windows has no host networking, so use `docker compose --profile mac up --build cv6-mac`. That serves on 127.0.0.1:8090 through a port mapping. A link-local VPU address may not be reachable from the Docker Desktop VM.
+On Docker Desktop, select `cv6-mac` to publish the dashboard on 127.0.0.1:8090. See the [Windows PowerShell commands](#quick-start-with-docker-desktop-on-windows). Live capture depends on whether the container can reach the link-local VPU.
 
 ### Separate 2D and 3D streams
 

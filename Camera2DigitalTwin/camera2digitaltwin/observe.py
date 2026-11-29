@@ -52,11 +52,14 @@ def measure_slot(points, slot, tolerance):
     total = int(bins.prod())
     z = points[selected, 2]
     count = np.bincount(cell_id, minlength=total)
-    top = np.bincount(cell_id[np.abs(z - slot["height_m"]) <= tolerance], minlength=total)
+    near_top = np.abs(z - slot["height_m"]) <= tolerance
+    top = np.bincount(cell_id[near_top], minlength=total)
     bed = np.bincount(cell_id[np.abs(z) <= tolerance], minlength=total)
+    other = np.bincount(cell_id[(z > tolerance) & ~near_top], minlength=total)
     occupied = count > 0
     raised = occupied & (top >= count * 0.7)
     clear = occupied & (bed >= count * 0.7)
+    off_height = occupied & (other >= count * 0.7)
     covered, raised_share, clear_share = (float(mask.mean()) for mask in (occupied, raised, clear))
     if raised_share >= 0.7 and raised_share >= 0.88 * covered:
         state = "placed"
@@ -65,7 +68,8 @@ def measure_slot(points, slot, tolerance):
     else:
         state = "unknown" if covered < 0.55 else "review"
     return {"id": slot["id"], "state": state, "coverage": round(covered, 2),
-            "top_support": round(raised_share, 2), "bed_support": round(clear_share, 2)}
+            "top_support": round(raised_share, 2), "bed_support": round(clear_share, 2),
+            "off_height_support": round(float(off_height.mean()), 2)}
 
 
 class Analyzer:
