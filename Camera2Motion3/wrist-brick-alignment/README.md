@@ -1,6 +1,6 @@
 # wrist-brick-alignment
 
-A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. It runs on Ubuntu and you use it in a browser at `http://localhost:8090`. You don't need Node.js, ROS or Docker.
+A standalone app for the O3R222 camera on the M1013 wrist. It captures one frame, finds the bricks in it, and works out how far the suction tool would have to move and turn to line up with the brick you pick. Run it on Ubuntu with Docker Compose or directly with Python.
 
 **It never moves the robot.** The result is a proposed correction for you to review, shown on the page and saved as JSON.
 
@@ -9,7 +9,26 @@ O3R222 frame ──► Capture ──► Detect bricks ──► select brick �
  (live / recorded / simulated)   OpenCV + depth   (operator)       calibration + TCP + robot pose
 ```
 
-## Quick start (Ubuntu 22.04 / 24.04, or WSL2)
+## Docker Compose on Ubuntu and WSL2
+
+Run from `Camera2Motion3/wrist-brick-alignment` on Ubuntu. On WSL2, enable Docker Desktop integration for your Ubuntu distribution first.
+
+```bash
+docker compose up --build             # first build or after code changes
+```
+
+Open [http://127.0.0.1:8093/](http://127.0.0.1:8093/). Compose starts in live mode with wrist depth on `169.254.139.12`, `port4`. The port must be in **RUN** and the Docker environment must be able to reach the VPU. Stop other capture apps using the wrist depth head if you see no frames.
+
+```bash
+docker compose up                      # run again with the built image
+WBA_MODE=sim docker compose up         # simulated camera
+WBA_MODE=replay docker compose up      # bundled samples
+IFM3D_IP=192.168.0.69 WBA_CAMERA_PORT=port2 docker compose up
+```
+
+Use `WBA_WEB_PORT` to change the local browser port or `WBA_REPLAY` to select a recording under `data/`, such as `data/captures`. Calibration and TCP files are read from the checkout's `config/` directory. Saved frames and correction JSON are written to `data/captures/` and `results/` in the checkout. The image includes the depth detector and the ifm SDK. For the optional YOLO cross-check, use the native setup below.
+
+## Native quick start (Ubuntu 22.04 / 24.04, or WSL2)
 
 ```bash
 sudo apt install python3 python3-venv          # once

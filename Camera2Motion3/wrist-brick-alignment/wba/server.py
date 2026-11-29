@@ -443,7 +443,7 @@ def main(argv=None):
     ap.add_argument('--mode', choices=['live', 'replay', 'sim'], default='sim')
     ap.add_argument('--replay', help='.npz file or folder (replay mode)', default='data/samples')
     ap.add_argument('--ip', help='VPU IP (default from settings / $IFM3D_IP)')
-    ap.add_argument('--port', help='VPU port of the O3R222 head, e.g. port2')
+    ap.add_argument('--port', help='VPU port of the O3R222 head (default from settings / $WBA_CAMERA_PORT)')
     ap.add_argument('--settings', help='settings.json path')
     ap.add_argument('--bind', help='address to listen on (default 127.0.0.1: this computer only)')
     ap.add_argument('--http-port', type=int)

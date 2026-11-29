@@ -1,0 +1,12 @@
+{
+  "crop_origin_cell": [1, 1],
+  "crop_cells": [5, 5],
+  "marker_size_m": 0.10,
+  "rgb_calibration": null,
+  "bed_roi": [0.0, 0.0, 1.0, 1.0],
+  "bed_x_axis_xyz": [0.0, -1.0, 0.0],
+  "markers": {
+    "0": {"role": "anchor", "bottom_left_xy_m": [-0.13, 0.00], "height_m": 0.0}
+  },
+  "height_tolerance_m": 0.02
+}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera2DigitalTwin edge marker</title>
+<style>
+body { font: 16px system-ui, sans-serif; margin: 20px; color: #111; background: white; }
+figure { margin: 18px 0; break-inside: avoid; }
+img { display: block; image-rendering: pixelated; padding: 8mm; max-width: none; }
+@media print { nav { display: none; } }
+</style>
+</head>
+<body>
+<nav><a href="/">Back to dashboard</a> · <button type="button" onclick="print()">Print</button>
+<label>Format <select id="family"><option value="">As configured</option><option value="qr">QR</option><option value="aruco">ArUco</option></select></label>
+<p>Print one copy at actual size (100%). Keep the white margin clear.</p></nav>
+<main id="cards"></main>
+<script>
+async function showMarkers() {
+  const response = await fetch("/api/markers");
+  if (!response.ok) throw new Error("Marker settings unavailable");
+  const {markers} = await response.json();
+  const cards = document.getElementById("cards");
+  cards.replaceChildren();
+  for (const [id, marker] of Object.entries(markers)) {
+    const figure = document.createElement("figure");
+    const caption = document.createElement("figcaption");
+    const instructions = `BED EDGE POINT · place the symbol’s lower-left corner at (${marker.bottom_left_xy_m.join(", ")}) m`;
+    const family = document.getElementById("family").value || marker.family || "aruco";
+    const mm = marker.size_m * 1000;
+    caption.textContent = `${instructions} · ID ${id} · ${mm} mm square · ${family === "qr" ? "QR" : "ArUco"}`;
+    const img = document.createElement("img");
+    img.alt = `${family} marker ${id}`;
+    img.src = `/marker/${encodeURIComponent(id)}.png?family=${family}`;
+    img.style.width = `${mm}mm`;
+    img.style.height = img.style.width;
+    img.style.padding = `${family === "qr" ? mm * 0.21 : 8}mm`;
+    figure.append(caption, img);
+    cards.append(figure);
+  }
+}
+function refresh() { showMarkers().catch(error => { document.getElementById("cards").textContent = error.message; }); }
+document.getElementById("family").onchange = refresh;
+refresh();
+</script>
+</body>
+</html>

@@ -14,6 +14,8 @@ The first two run on any recent Linux laptop without a GPU. Isaac Sim needs an N
 
 The standalone [brick vision pipeline](brick-vision/README.md) compares detectors on recorded photos and estimates observed paving progress against the Husky/GoFa layout.
 
+[Camera2DigitalTwin](Camera2DigitalTwin/README.md) monitors a 50 × 50 cm herringbone trial with a fixed depth camera and one or two reference markers.
+
 ## Before you start
 
 - **Docker** with the Compose plugin (`docker compose version`). For Isaac Sim, also the

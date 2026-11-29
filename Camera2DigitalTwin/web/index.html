@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera2DigitalTwin</title>
+<style>
+:root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #101519; color: #edf3f2; }
+* { box-sizing: border-box; }
+body { max-width: 1380px; margin: auto; padding: 24px clamp(14px, 3vw, 40px); }
+header, .panel-title, nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+header { padding-bottom: 16px; border-bottom: 1px solid #34414b; }
+h1, h2, p { margin: 0; } h1 { font-size: 25px; } h2 { font-size: 16px; }
+nav { justify-content: flex-start; } a { color: #a6e6c8; text-underline-offset: 4px; }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.summary > div, article { border: 1px solid #34414b; border-radius: 8px; background: #192228; }
+.summary > div { padding: 13px 16px; min-width: 0; }
+.summary strong { display: block; font-size: clamp(19px, 2.5vw, 28px); }
+.summary span, .muted, #message { color: #aabbbd; font-size: 13px; }
+.summary small { display: block; color: #aabbbd; font-size: 12px; min-height: 1em; }
+.workflow { margin-bottom: 14px; padding: 12px 15px; border: 1px solid #34414b; border-radius: 8px; background: #192228; }
+#captureSteps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+#message { min-height: 1.2em; }
+#message[data-error="true"] { color: #f2a8a4; }
+.views, .diagnostics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 14px; align-items: start; }
+.diagnostics { margin-top: 14px; }
+article { min-width: 0; padding: 15px; }
+.panel-title { margin-bottom: 12px; }
+.image { background: #0a0d10; border-radius: 5px; display: grid; place-items: center; aspect-ratio: 4 / 3; position: relative; }
+.image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.image img:not([src]) { display: none; }
+.image p { padding: 16px; text-align: center; }
+#overlay { width: 100%; height: clamp(280px, 42vw, 490px); display: block; background: #0a0d10; border-radius: 5px; touch-action: none; cursor: grab; }
+#overlay:active { cursor: grabbing; }
+.overlay-tools, #cameraViews { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 9px; font-size: 13px; }
+button { color: inherit; font: inherit; background: #253139; padding: 5px 8px; border: 1px solid #4d5c66; border-radius: 4px; cursor: pointer; }
+button[aria-pressed="true"] { color: #d5f7e7; background: #284c3e; border-color: #4da787; }
+button:disabled { opacity: 0.48; cursor: default; }
+select { color: inherit; background: #253139; font: inherit; border: 1px solid #4d5c66; border-radius: 4px; padding: 4px 6px; }
+#schematicHint, #previewHint { margin-top: 9px; min-height: 1em; }
+table { border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; }
+th, td { border-bottom: 1px solid #34414b; padding: 7px 6px; }
+th { color: #aabbbd; font-weight: 500; }
+tbody tr:last-child td { border-bottom: 0; }
+.marker-role { font-weight: 650; }
+.marker-role[data-role="anchor"] { color: #a6e6c8; }
+.log { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+.log li { display: grid; grid-template-columns: 7ch 8ch 1fr; gap: 8px; font-size: 13px; padding: 6px 4px; border-bottom: 1px solid #34414b; overflow-wrap: anywhere; }
+.log li:last-child { border-bottom: 0; }
+.log time { color: #aabbbd; font-variant-numeric: tabular-nums; }
+.log .level { color: #a6e6c8; }
+.log .level[data-level="warning"], .log .level[data-level="warn"] { color: #edc493; }
+.log .level[data-level="error"] { color: #f2a8a4; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 15px; margin-top: 12px; font-size: 12px; color: #c3cece; }
+.legend b { display: inline-block; width: .8em; height: .8em; margin-right: 5px; border-radius: 2px; }
+.placed { background: #52ce9d; }
+.planned { border: 1px dashed #9bb0b7; }
+.empty { background: #82a6be; }
+.selected { background: #78d9f2; }
+.review { background: #ed9e53; }
+dialog { width: min(920px, 92vw); max-height: 90vh; color: #edf3f2; background: #192228; border: 1px solid #4d5c66; border-radius: 8px; padding: 16px; }
+dialog::backdrop { background: #080c10bc; }
+.marker-images { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.marker-images figure { margin: 0; min-width: 0; }
+.marker-images figcaption { margin-bottom: 6px; }
+.marker-images img { display: block; width: 100%; height: auto; background: #0a0d10; }
+#markerDepth { cursor: crosshair; image-rendering: pixelated; }
+#linkedReferences { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
+#linkedReferences:empty { display: none; }
+.brick-depth { position: relative; margin-top: 12px; background: #0a0d10; }
+#brickDepth { display: block; width: 100%; height: auto; cursor: crosshair; image-rendering: pixelated; }
+.depth-dot { position: absolute; width: 12px; height: 12px; transform: translate(-50%, -50%);
+  border: 2px solid #111; border-radius: 50%; background: #78d9f2; outline: 1px solid white; pointer-events: none; }
+@media (max-width: 640px) { .marker-images { grid-template-columns: 1fr; } }
+@media (max-width: 750px) { .views, .diagnostics { grid-template-columns: 1fr; } .summary { grid-template-columns: repeat(2, 1fr); } .summary > div { padding: 9px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Camera2DigitalTwin</h1>
+  <nav><a href="/markers.html">Print edge marker</a><a href="/api/plan" download="as-planned.json">Download plan</a></nav>
+</header>
+<main>
+  <div class="summary">
+    <div><span>Laid slots</span><strong id="count">—</strong><small id="countDetail"></small></div>
+    <div><span>Camera source</span><strong id="source">—</strong><small id="sourceDetail"></small></div>
+    <div><span>Bed edge marker</span><strong id="reference">—</strong><small id="referenceDetail"></small></div>
+    <div><span>Bedding plane</span><strong id="bedPlane">—</strong><small id="planeDetail"></small></div>
+  </div>
+  <section class="workflow" aria-label="Capture and calibration workflow">
+    <div id="captureSteps">
+      <button type="button" id="captureFrame" disabled>Capture</button>
+      <button type="button" id="detectPlanes" disabled>Detect planes</button>
+      <button type="button" id="locateMarker" hidden>Locate marker in depth</button>
+      <button type="button" id="calibrate" disabled>Calibrate from brick tops</button>
+      <button type="button" id="evaluate" disabled>Evaluate layout</button>
+      <button type="button" id="clearCalibration" disabled>Reset calibration</button>
+    </div>
+    <p id="message" role="status">Connecting…</p>
+    <p id="calibrationDetail" class="muted" hidden></p>
+  </section>
+  <div class="views">
+    <article>
+      <div class="panel-title"><h2>Camera stream</h2><span class="muted" id="frame"></span></div>
+      <div id="cameraViews" role="group" aria-label="Camera preview mode">
+        <button type="button" data-view="rgb" aria-pressed="false" disabled>RGB</button>
+        <button type="button" data-view="depth" aria-pressed="false" disabled>Depth map</button>
+        <button type="button" id="switchFrame" hidden>Live preview</button>
+      </div>
+      <div class="image">
+        <p class="muted" id="previewEmpty">Waiting for a camera frame.</p>
+        <img id="preview" alt="Camera preview">
+      </div>
+      <p id="previewHint" class="muted"></p>
+    </article>
+    <article>
+      <div class="panel-title"><h2>3D layout schematic</h2><span class="muted" id="size"></span></div>
+      <div class="overlay-tools">
+        <button type="button" id="top">Top view</button><button type="button" id="reset">Reset view</button>
+        <label>Reference slot <select id="refSlot"><option value="">Choose a slot</option></select></label>
+        <button type="button" id="pickBrick" disabled>Pick brick on depth</button>
+        <label><input type="checkbox" id="showPlan" checked> As planned</label>
+        <label><input type="checkbox" id="showObserved" checked> As performed</label>
+      </div>
+      <div id="linkedReferences" aria-label="Linked reference bricks"></div>
+      <canvas id="overlay" tabindex="0" aria-label="Interactive three-dimensional comparison of planned and observed brick placements"
+              aria-describedby="schematicHint"></canvas>
+      <p id="schematicHint" class="muted"></p>
+      <div class="legend">
+        <span><b class="planned"></b>Planned slot</span><span><b class="placed"></b>Confirmed brick</span>
+        <span><b class="empty"></b>Empty slot</span><span><b class="review"></b>Needs review</span>
+        <span><b class="selected"></b>Reference slot</span>
+      </div>
+    </article>
+  </div>
+  <div class="diagnostics">
+    <article>
+      <div class="panel-title"><h2>Detected markers</h2></div>
+      <table>
+        <thead><tr><th scope="col">Role</th><th scope="col">Code</th><th scope="col">Image size</th></tr></thead>
+        <tbody id="markers"></tbody>
+      </table>
+      <p id="markerHint" class="muted">Waiting for marker observations.</p>
+    </article>
+    <article>
+      <div class="panel-title"><h2>Activity log</h2><span class="muted" id="logCount"></span></div>
+      <ol class="log" id="activityLog" tabindex="0" aria-label="Activity log"></ol>
+      <p id="logEmpty" class="muted">Waiting for camera events.</p>
+    </article>
+  </div>
+</main>
+<dialog id="brickDialog" aria-labelledby="brickDialogTitle">
+  <div class="panel-title"><h2 id="brickDialogTitle">Pick the brick top</h2><button type="button" id="closeBrick">Close</button></div>
+  <p id="brickHint" class="muted" role="status">Click near the center of the physical brick’s top face.</p>
+  <div class="brick-depth">
+    <img id="brickDepth" alt="Frozen depth map for selecting a brick top">
+    <div id="depthDots" aria-hidden="true"></div>
+  </div>
+</dialog>
+<dialog id="markerDialog" aria-labelledby="markerDialogTitle">
+  <div class="panel-title"><h2 id="markerDialogTitle">Locate the edge marker</h2><button type="button" id="closeMarker">Close</button></div>
+  <p class="muted" id="markerMatchHint" role="status">Click the corresponding symbol corner in the captured depth intensity image. The green dot marks it in RGB.</p>
+  <div class="marker-images">
+    <figure><figcaption>Captured RGB</figcaption><img id="markerRgb" alt="RGB reference with the marker corner highlighted"></figure>
+    <figure><figcaption>Captured depth intensity</figcaption><img id="markerDepth" alt="Click the matching corner on the depth intensity image"></figure>
+  </div>
+</dialog>
+<script src="/overlay.js"></script>
+<script>
+const byId = id => document.getElementById(id);
+const overlay = new TwinOverlay(byId("overlay"));
+const viewNames = {rgb: "RGB camera", depth: "Colorized depth map"};
+const views = Array.from(document.querySelectorAll("[data-view]"));
+let plan, currentStatus = {};
+let installedMarkers = {}, preferredView = null, lastPreview = null;
+let lastLogKey = "", lastMarkerKey = "";
+let showCapture = null, busy = false, busyMessage = "", actionError = "", operation = 0;
+const references = new Map();
+let referenceCapture = null, referenceKey = "";
+const brickDialog = byId("brickDialog"), brickDepth = byId("brickDepth");
+byId("top").onclick = () => overlay.top();
+byId("reset").onclick = () => overlay.reset();
+byId("showPlan").onchange = event => { overlay.showPlan = event.target.checked; overlay.requestDraw(); };
+byId("showObserved").onchange = event => { overlay.showObserved = event.target.checked; overlay.requestDraw(); };
+const capturedFrame = () => currentStatus.workflow?.capture;
+byId("refSlot").onchange = event => {
+  overlay.setSelected(event.target.value);
+  drawStatus(currentStatus);
+};
+overlay.onSelect = id => {
+  if (byId("refSlot").disabled) return;
+  byId("refSlot").value = id;
+  overlay.setSelected(id);
+  drawStatus(currentStatus);
+  if (!byId("pickBrick").disabled) openBrickPicker();
+};
+byId("switchFrame").onclick = () => { showCapture = !showCapture; drawStatus(currentStatus); };
+byId("captureFrame").onclick = () => {
+  preferredView = "depth";
+  return act("/api/capture", null, true);
+};
+byId("evaluate").onclick = () => {
+  const capture = capturedFrame();
+  if (capture) return act(`/api/capture/${capture.id}/evaluate`, null, true);
+};
+byId("detectPlanes").onclick = () => {
+  const capture = capturedFrame();
+  if (capture) return act(`/api/capture/${capture.id}/detect`);
+};
+byId("calibrate").onclick = () => {
+  const capture = capturedFrame();
+  if (capture && references.size) {
+    return act(`/api/capture/${capture.id}/calibrate`, {
+      references: Array.from(references, ([slot_id, point]) => ({slot_id, point})),
+    });
+  }
+};
+
+function openBrickPicker() {
+  const capture = capturedFrame(), slot = byId("refSlot").value;
+  if (!capture || !slot || busy || brickDialog.open) return;
+  brickDialog.dataset.capture = String(capture.id);
+  brickDialog.dataset.slot = slot;
+  byId("brickDialogTitle").textContent = `Pick the top of ${slot}`;
+  byId("brickHint").textContent = "Click near the center of the physical brick’s top face.";
+  brickDepth.src = `/preview.jpg?view=depth&capture=${capture.id}&frame=${capture.revision}`;
+  byId("depthDots").replaceChildren(...Array.from(references.values(), ([x, y]) => {
+    const dot = document.createElement("span");
+    dot.className = "depth-dot";
+    dot.style.left = `${100 * x}%`;
+    dot.style.top = `${100 * y}%`;
+    return dot;
+  }));
+  brickDialog.showModal();
+}
+byId("pickBrick").onclick = openBrickPicker;
+byId("closeBrick").onclick = () => brickDialog.close();
+brickDepth.onerror = () => { byId("brickHint").textContent = "The depth view is unavailable. Capture again."; };
+brickDepth.onclick = event => {
+  if (busy || !brickDepth.complete || !brickDepth.naturalWidth
+      || String(capturedFrame()?.id) !== brickDialog.dataset.capture) return;
+  const box = brickDepth.getBoundingClientRect();
+  const point = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
+  if (!point.every(value => value >= 0 && value <= 1)) return;
+  references.set(brickDialog.dataset.slot, point);
+  actionError = "";
+  brickDialog.close();
+  drawStatus(currentStatus);
+};
+byId("clearCalibration").onclick = () => act("/api/calibration/reset");
+const markerDialog = byId("markerDialog");
+byId("locateMarker").onclick = () => {
+  const capture = capturedFrame();
+  if (!capture?.can_locate_marker || busy) return;
+  markerDialog.dataset.capture = String(capture.id);
+  byId("markerMatchHint").textContent = "Click the same symbol corner marked by the green dot. Use the full captured depth intensity image.";
+  const query = `capture=${capture.id}&frame=${capture.revision}`;
+  byId("markerRgb").src = `/preview.jpg?view=marker-rgb&${query}`;
+  byId("markerDepth").src = `/preview.jpg?view=marker-depth&${query}`;
+  markerDialog.showModal();
+};
+byId("closeMarker").onclick = () => markerDialog.close();
+byId("markerDepth").onclick = async event => {
+  if (busy || !event.currentTarget.naturalWidth) return;
+  const box = event.currentTarget.getBoundingClientRect();
+  const point = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
+  byId("markerMatchHint").textContent = "Reading the bedding depth around that corner…";
+  if (await act(`/api/capture/${markerDialog.dataset.capture}/locate-marker`, {point})) markerDialog.close();
+  else byId("markerMatchHint").textContent = actionError;
+};
+for (const id of ["markerRgb", "markerDepth"]) {
+  byId(id).onerror = () => { byId("markerMatchHint").textContent = "This marker image is unavailable. Close the dialog and capture again."; };
+}
+for (const button of views) button.onclick = () => {
+  preferredView = button.dataset.view;
+  drawStatus(currentStatus);
+};
+byId("preview").onload = () => { byId("previewEmpty").hidden = true; };
+byId("preview").onerror = () => {
+  lastPreview = null;
+  byId("preview").removeAttribute("src");
+  byId("previewEmpty").textContent = "This preview frame is unavailable.";
+  byId("previewEmpty").hidden = false;
+};
+
+async function json(path) {
+  const response = await fetch(path, {signal: AbortSignal.timeout(5000)});
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+
+async function act(path, body, freeze = false) {
+  if (busy) return false;
+  const detect = path.endsWith("/detect");
+  busy = true;
+  busyMessage = path.endsWith("/evaluate") ? "Checking captured depth with the saved calibration…"
+    : path.endsWith("/calibrate") ? "Fitting the selected brick tops…"
+    : freeze ? "Capturing RGB and depth…"
+    : detect ? "Detecting the bedding plane…" : "Working on the capture…";
+  actionError = "";
+  operation++;
+  drawStatus(currentStatus);
+  try {
+    const response = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(detect ? 65000 : 15000)});
+    const workflow = await response.json();
+    if (!response.ok) throw new Error(workflow.error || String(response.status));
+    if (freeze) showCapture = true;
+    if (path === "/api/calibration/reset") references.clear();
+    currentStatus = {...currentStatus, workflow};
+    return true;
+  } catch (error) {
+    actionError = error.message;
+    return false;
+  } finally {
+    busy = false;
+    drawStatus(currentStatus);
+  }
+}
+
+function drawPreview(status, capture) {
+  const frame = capture || status;
+  const available = (capture || status.fresh) ? frame.preview_views || [] : [];
+  const view = available.includes(preferredView) ? preferredView
+    : views.map(button => button.dataset.view).find(name => available.includes(name));
+  for (const button of views) {
+    button.disabled = !available.includes(button.dataset.view);
+    button.setAttribute("aria-pressed", String(view === button.dataset.view));
+  }
+  const image = byId("preview");
+  const empty = byId("previewEmpty");
+  if (!view) {
+    lastPreview = null;
+    image.removeAttribute("src");
+    empty.textContent = "Waiting for a camera frame.";
+    empty.hidden = false;
+    byId("previewHint").textContent = "";
+    return;
+  }
+  const key = capture ? `${view}:capture:${capture.id}:${capture.revision}` : `${view}:live:${status.sequence}`;
+  if (lastPreview !== key && (!lastPreview?.startsWith(`${view}:`) || image.complete)) {
+    lastPreview = key;
+    image.alt = viewNames[view];
+    image.src = capture ? `/preview.jpg?view=${view}&capture=${capture.id}&frame=${capture.revision}`
+      : `/preview.jpg?view=${view}&frame=${status.sequence}`;
+  }
+  let hint = frame.overlay?.[view] || {
+    rgb: "RGB camera.",
+    depth: frame.depth_source === "XYZ distance estimate" ? "Estimated distance from saved XYZ."
+      : "Native radial distance from the depth camera.",
+  }[view];
+  if (view === "depth" && frame.depth_range_m) {
+    hint += ` · Display range ${frame.depth_range_m.join("–")} m`;
+  }
+  byId("previewHint").textContent = hint;
+}
+
+function drawMarkers(found) {
+  const key = JSON.stringify([installedMarkers, found]);
+  if (lastMarkerKey === key) return;
+  lastMarkerKey = key;
+  const configured = Object.entries(installedMarkers).map(([id, marker]) => {
+    const matches = found.filter(item => String(item.id) === id && item.role === marker.role);
+    return {id, role: marker.role, family: matches[0]?.family || marker.family, matches};
+  });
+  const roles = {anchor: "Bed edge point"};
+  const extra = found.filter(item => !configured.some(row => String(item.id) === String(row.id) && item.role === row.role));
+  const list = [...configured, ...extra];
+  let visible = 0;
+  const rows = list.map(({id, role, family, matches, width_px, height_px, stream}) => {
+    const row = document.createElement("tr");
+    const cells = Array.from({length: 3}, () => document.createElement("td"));
+    cells[0].className = "marker-role";
+    cells[0].dataset.role = role || "";
+    cells[0].textContent = roles[role] || "Unassigned";
+    cells[1].textContent = [family ? (family.toLowerCase() === "qr" ? "QR" : family) : "", `ID ${id}`].filter(Boolean).join(" · ");
+    const sightings = (matches || [{width_px, height_px, stream}]).filter(item => Number.isFinite(item.width_px));
+    if (sightings.length) visible++;
+    cells[2].textContent = sightings.map(item =>
+      `${item.stream || "Camera"} ${Math.round(item.width_px)} × ${Math.round(item.height_px)} px`).join(" · ") || "Not visible";
+    row.append(...cells);
+    return row;
+  });
+  byId("markers").replaceChildren(...rows);
+  byId("markerHint").textContent = list.length
+    ? `${visible} visible. Larger markers or more pixels on the code can help at distance.`
+    : "Waiting for marker observations.";
+}
+
+function logTime(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const time = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
+  return Number.isNaN(time.valueOf()) ? String(value) : time.toLocaleTimeString([], {hour12: false});
+}
+
+function drawLogs(logs) {
+  if (!Array.isArray(logs)) return;
+  const key = JSON.stringify(logs);
+  if (lastLogKey === key) return;
+  lastLogKey = key;
+  const log = byId("activityLog");
+  const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+  log.replaceChildren(...logs.map(event => {
+    const row = document.createElement("li");
+    const time = document.createElement("time"), level = document.createElement("span");
+    const message = document.createElement("span");
+    time.textContent = logTime(event.time);
+    level.className = "level";
+    level.dataset.level = String(event.level || "info").toLowerCase();
+    level.textContent = level.dataset.level.toUpperCase();
+    message.textContent = event.message;
+    row.append(time, level, message);
+    return row;
+  }));
+  if (follow) log.scrollTop = log.scrollHeight;
+  byId("logCount").textContent = logs.length ? `${logs.length} recent events` : "";
+  byId("logEmpty").hidden = logs.length > 0;
+}
+
+function drawStatus(status) {
+  currentStatus = status;
+  const capture = status.workflow?.capture;
+  const calibration = status.workflow?.calibration;
+  const evaluation = capture?.evaluation;
+  const plane = capture?.plane;
+  const reference = capture?.reference;
+  const usesOpenAI = status.plane_detector === "openai";
+  const missingKey = usesOpenAI && !status.openai_configured;
+  const missingRgb = usesOpenAI && capture && !capture.preview_views.includes("rgb");
+  if ((capture?.id ?? null) !== referenceCapture) {
+    referenceCapture = capture?.id ?? null;
+    references.clear();
+    if (brickDialog.open) brickDialog.close();
+  }
+  const linked = [...references.keys()];
+  const refIds = calibration?.slot_ids || linked;
+  overlay.setReferences(refIds);
+  const picksKey = JSON.stringify([Boolean(calibration), linked]);
+  if (picksKey !== referenceKey) {
+    referenceKey = picksKey;
+    byId("linkedReferences").replaceChildren(...(calibration ? [] : linked.map(slot => {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = `${slot} ×`;
+      remove.setAttribute("aria-label", `Remove ${slot} from calibration`);
+      remove.onclick = () => {
+        if (busy) return;
+        references.delete(slot);
+        drawStatus(currentStatus);
+      };
+      return remove;
+    })));
+  }
+  if (showCapture === null && status.workflow) {
+    showCapture = Boolean(capture);
+  }
+  const selected = byId("refSlot").value;
+  const frozen = showCapture && capture;
+
+  byId("count").textContent = `${evaluation?.placed_count ?? "—"} / ${plan?.slots.length ?? "—"}`;
+  byId("countDetail").textContent = evaluation
+    ? `${evaluation.empty_count} empty · ${evaluation.review_count} need review` : "";
+  const depthPort = status.camera_port, rgbPort = status.rgb_port;
+  byId("source").textContent = {demo: "Simulation", replay: "Replay", live: "Fixed cameras"}[status.mode] || "—";
+  byId("sourceDetail").textContent = status.mode === "live"
+    ? [rgbPort && `RGB ${rgbPort}`, depthPort && `Depth ${depthPort}`].filter(Boolean).join(" · ") : "";
+  const anchor = Object.keys(installedMarkers)[0];
+  byId("reference").textContent = reference
+    ? `ID ${reference.marker_ids[0]}` : (anchor === undefined ? "—" : `ID ${anchor}`);
+  byId("referenceDetail").textContent = calibration?.slot_ids ? "Optional RGB reference" : calibration ? "Saved reference" : reference
+    ? `Edge point from ${reference.source === "rgb" ? "RGB" : reference.source}` : "Registered when planes are detected";
+  byId("bedPlane").textContent = calibration ? "Calibrated" : plane ? "Fitted from XYZ"
+    : capture ? "Awaiting depth fit" : "Awaiting capture";
+  byId("planeDetail").textContent = plane && capture?.planes
+    ? `${capture.planes.source} · ${capture.planes.bed_samples.toLocaleString()} bedding · ${capture.planes.brick_top_samples.toLocaleString()} brick-height samples`
+    : calibration ? "Saved bedding plane" : capture?.plane_error || "";
+  drawMarkers((frozen || status).marker_diagnostics || []);
+  drawLogs(status.logs);
+
+  const hasDepth = Boolean(capture?.preview_views.includes("depth"));
+  byId("captureFrame").disabled = busy || !status.can_capture;
+  byId("detectPlanes").hidden = Boolean(calibration);
+  byId("detectPlanes").disabled = busy || !capture || Boolean(calibration || missingKey || missingRgb);
+  byId("detectPlanes").textContent = usesOpenAI ? "Detect planes with OpenAI" : "Detect planes";
+  byId("detectPlanes").title = usesOpenAI ? "Send this capture’s RGB and depth to OpenAI" : "";
+  byId("locateMarker").hidden = Boolean(calibration) || !capture?.can_locate_marker;
+  byId("locateMarker").disabled = busy;
+  byId("calibrate").hidden = Boolean(calibration);
+  byId("calibrate").disabled = busy || !hasDepth || !linked.length || Boolean(calibration);
+  byId("evaluate").disabled = busy || !hasDepth || !calibration;
+  byId("clearCalibration").disabled = busy || !calibration;
+  byId("refSlot").disabled = busy || Boolean(calibration);
+  byId("pickBrick").hidden = Boolean(calibration);
+  byId("pickBrick").disabled = busy || !hasDepth || !selected || Boolean(calibration);
+  byId("switchFrame").hidden = !capture;
+  byId("switchFrame").textContent = frozen ? "Live preview" : "Show capture";
+
+  let guide;
+  if (calibration) guide = evaluation
+    ? "After adding or removing bricks, click Capture, then Evaluate layout."
+    : "Click Evaluate layout to check this capture with the saved calibration.";
+  else if (!hasDepth) guide = "Capture the depth view with your reference bricks in place.";
+  else if (linked.length) guide = `${linked.length} linked. Add another reference or click Calibrate from brick tops.`;
+  else guide = "Choose a placed slot on the right, then click the matching physical brick top in the depth map.";
+  byId("message").dataset.error = String(Boolean(actionError || (!capture && status.error)));
+  byId("message").textContent = actionError || (busy ? busyMessage : (!capture && status.error) || guide);
+  byId("calibrationDetail").hidden = !calibration;
+  byId("calibrationDetail").textContent = calibration?.slot_ids
+    ? `${calibration.slot_ids.join(", ")} · bedding ${calibration.height_mm} mm below the tops · ${calibration.top_rms_mm} mm fit RMS`
+    : calibration ? `Reference ${calibration.slot_id} · ${calibration.measured_distance_mm} mm from marker` : "";
+
+  const rate = status.update_hz ? ` · ${status.update_hz} updates/s` : "";
+  byId("frame").textContent = frozen ? `Capture ${capture.id}` : status.fresh ? `Live ${status.sequence}${rate}` : "";
+  drawPreview(status, frozen);
+  overlay.setScene(plan, evaluation?.slots || []);
+  byId("showObserved").disabled = !evaluation;
+  byId("schematicHint").textContent = evaluation
+    ? "Green shows laid slots. Drag to orbit."
+    : calibration ? "Drag to orbit the plan."
+      : "Click a placed slot to link it to the captured depth.";
+}
+
+json("/api/markers").then(({markers}) => {
+  installedMarkers = markers || {};
+  drawStatus(currentStatus);
+}).catch(() => {});
+
+async function refresh() {
+  const version = operation;
+  try {
+    if (!plan) {
+      plan = await json("/api/plan");
+      const [width, depth] = plan.size_m;
+      byId("size").textContent = `${(width * 100).toFixed(1)} × ${(depth * 100).toFixed(1)} cm`;
+      for (const slot of plan.slots) {
+        const option = document.createElement("option");
+        option.value = slot.id;
+        option.textContent = `${slot.id} · ${slot.kind}`;
+        byId("refSlot").append(option);
+      }
+    }
+    const status = await json("/api/status");
+    if (!busy && version === operation) drawStatus(status);
+  } catch {
+    if (!busy && version === operation) drawStatus({...currentStatus, fresh: false, can_capture: false,
+      error: "Dashboard connection unavailable"});
+  } finally {
+    setTimeout(refresh, 180);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

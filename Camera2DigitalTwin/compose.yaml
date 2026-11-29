@@ -1,0 +1,28 @@
+services:
+  twin-web:
+    build:
+      context: ..
+      dockerfile: Camera2DigitalTwin/Dockerfile
+    image: ctrl-kit/camera2digitaltwin:cpu
+    environment:
+      IFM3D_IP: "${IFM3D_IP:-169.254.139.12}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-}"
+      TWIN_PLANE_DETECTOR: "${TWIN_PLANE_DETECTOR:-openai}"
+    command:
+      - --mode
+      - "${TWIN_MODE:-live}"
+      - --camera-port
+      - "${TWIN_CAMERA_PORT:-port1}"
+      - --rgb-port
+      - "${TWIN_RGB_PORT:-port3}"
+      - --replay
+      - "${TWIN_REPLAY:-data/captures}"
+      - --demo-bricks
+      - "${TWIN_DEMO_BRICKS:-4}"
+    ports:
+      - "127.0.0.1:${TWIN_WEB_PORT:-8092}:8092"
+    volumes:
+      - ./config.json:/repo/Camera2DigitalTwin/config.json:ro
+      - ./data:/repo/Camera2DigitalTwin/data:ro
+    stop_signal: SIGINT
