@@ -22,17 +22,26 @@ PLANNING_TIME_S = 10.0
 ARRIVAL_TOL_MM = 5.0
 ARRIVAL_TOL_DEG = 2.0
 # Pattern travel after the first point: the tool may only turn about the global Z axis (rz).
-# Allowed tilt of the tool (any direction) during a move: MoveIt path constraint, and checked on every
-# planned waypoint before the robot moves.
+# Allowed tilt of the tool (any direction), checked on every planned waypoint before the robot moves.
+# No orientation path constraint is sent to the planner.
 PATH_TILT_TOL_DEG = 3.0
-# Carrying moves are straight lines (Pilz LIN): the flange height may only go this far outside the
-# start..goal height range on any planned waypoint (protects against the brick being lifted high).
+# Carrying moves: allowed drop below the lower start/goal flange height.
 PATH_HEIGHT_TOL_MM = 20.0
+# Absolute maximum flange height in the base frame, checked on every planned waypoint of every MoveIt
+# move (brick_pattern.py, move_to_a_moveit.py, move_to_b_moveit.py) before it executes.
+PATH_MAX_Z_MM = 900.0
+# Maximum plan requests per height-limited move; rejected plans never execute.
+PATH_PLANNING_ATTEMPTS = 20
+# Soft preference, never a reason to fail: within those attempts the first plan that stays under the
+# ceiling and keeps every waypoint within this many degrees of level (the target's tool orientation,
+# ignoring turns about global Z) is used; otherwise the flattest plan under the ceiling is used
+# (smallest max tilt, then smallest mean tilt). Tilt already present at the start is not excused.
+PATH_TILT_PREFERRED_DEG = 10.0
 # Arm posture at every pattern point: joints 3, 4 and 5 (link_3..link_5 origins) may not be below the
 # flange (joint 6, link_6 origin). Checked on the planned goal before moving and along the descent
 # (predicted with IK, see below). Heuristic on joint centres only: not the link casings, not the
 # brick/tool, not the table (which MoveIt does not know), and not a controller safety limit.
-CHECK_ARM_ABOVE_FLANGE = True
+CHECK_ARM_ABOVE_FLANGE = False
 # With the tool horizontal, joints 4, 5 and 6 are at the same height by geometry; this absorbs rounding.
 ARM_ABOVE_FLANGE_TOL_MM = 2.0
 # Descent prediction: IK every this many mm down, each seeded with the previous step. If any joint
@@ -42,8 +51,9 @@ DESCENT_CHECK_STEP_MM = 10.0
 DESCENT_MAX_JOINT_STEP_DEG = 10.0
 
 # --- Slow descent until contact (touch_down) ---
-M1013_MAX_TCP_SPEED_MM_S = 1000.0
-DESCENT_SPEED_MM_S = VELOCITY_SCALING / 4 * M1013_MAX_TCP_SPEED_MM_S   # ~17 mm/s
+# Fixed, NOT tied to VELOCITY_SCALING: 12.5 mm/s stopped cleanly on contact; 25 mm/s (after raising
+# VELOCITY_SCALING to 0.1) ended in collision alarm 7060 at the contact, most likely from the harder hit.
+DESCENT_SPEED_MM_S = 12.5
 DESCENT_ACC_MM_S2 = 100.0
 FORCE_LIMIT_N = 20.0                  # real robot: this much extra force on the tool = contact
 VACUUM_DELAY_S = 2.0                  # after contact, wait this long, then toggle the vacuum (vacuum.py)

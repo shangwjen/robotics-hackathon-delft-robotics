@@ -31,7 +31,8 @@ from dsr_msgs2.srv import (CheckMotion, ConfigCreateTool, ConfigDeleteTool, GetC
 from robot_config import (ACCELERATION_SCALING, ARM_ABOVE_FLANGE_TOL_MM, ARRIVAL_TOL_DEG, DESCENT_CHECK_STEP_MM,
                           DESCENT_MAX_JOINT_STEP_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
                           DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
-                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_HEIGHT_TOL_MM, PATH_TILT_TOL_DEG,
+                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_HEIGHT_TOL_MM, PATH_MAX_Z_MM,
+                          PATH_PLANNING_ATTEMPTS, PATH_TILT_PREFERRED_DEG, PATH_TILT_TOL_DEG,
                           PLANNING_TIME_S, SIM_BRICK_TOP_MM, SIM_BRICK_X_MM, SIM_BRICK_Y_MM, TOOL_BOX_MM,
                           TOOL_LENGTH_MM, TOOL_NAME_EMPTY, TOOL_NAME_WITH_BRICK, TOOL_ROLL_DEG, VACUUM_DELAY_S,
                           VELOCITY_SCALING)
@@ -452,15 +453,16 @@ class Robot:
     def _path_stays_level(self, trajectory, level_ref, z_limits_mm=None):
         """Forward kinematics of every planned waypoint: True if none tilts more than PATH_TILT_TOL_DEG
         from level_ref (turning about the global Z axis is allowed) and, if given, the flange height stays
-        within z_limits_mm (min, max)."""
+        within z_limits_mm (min, max). level_ref=None checks height only.
+        Returns None if validation fails (not a path-limit rejection)."""
         jt = trajectory.joint_trajectory
         if not jt.points:
             self.log.error('MoveIt returned an empty trajectory.')
-            return False
+            return None
         if not self._fk.wait_for_service(timeout_sec=5.0):
             self.log.error(f'{NS}/compute_fk not available; cannot check the planned path. Not moving.')
-            return False
-        r_ref = _rot_q(level_ref)
+            return None
+        r_ref = _rot_q(level_ref) if level_ref is not None else None
         worst = 0.0
         for i, pt in enumerate(jt.points):
             req = GetPositionFK.Request(fk_link_names=[FLANGE_LINK])
@@ -470,12 +472,17 @@ class Robot:
             res = self._call(self._fk, req, timeout=5.0)
             if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
                 self.log.error(f'Forward kinematics failed for waypoint {i}; not moving.')
-                return False
+                return None
             pos = res.pose_stamped[0].pose.position
+            if not math.isfinite(pos.z):
+                self.log.error(f'Forward kinematics returned a non-finite height for waypoint {i}; not moving.')
+                return None
             if z_limits_mm and not z_limits_mm[0] <= pos.z * 1000.0 <= z_limits_mm[1]:
-                self.log.error(f'Planned waypoint {i}/{len(jt.points)} has the flange at z = {pos.z * 1000.0:.0f} mm '
-                               f'(allowed {z_limits_mm[0]:.0f}..{z_limits_mm[1]:.0f}); not moving.')
+                self.log.warning(f'Planned waypoint {i}/{len(jt.points)} has the flange at z = {pos.z * 1000.0:.1f} mm '
+                                 f'(allowed {z_limits_mm[0]:.0f}..{z_limits_mm[1]:.0f}); rejecting this plan.')
                 return False
+            if r_ref is None:
+                continue
             o = res.pose_stamped[0].pose.orientation
             tilt = _tilt_deg(r_ref, _rot_q((o.x, o.y, o.z, o.w)))
             worst = max(worst, tilt)
@@ -483,8 +490,41 @@ class Robot:
                 self.log.error(f'Planned waypoint {i}/{len(jt.points)} tilts the tool {tilt:.1f} deg '
                                f'(allowed {PATH_TILT_TOL_DEG:g}); not moving.')
                 return False
-        self.log.info(f'Planned path checked: {len(jt.points)} waypoints, max tilt {worst:.2f} deg.')
+        self.log.info(f'Planned path checked: {len(jt.points)} waypoints'
+                      + (f', max tilt {worst:.2f} deg.' if r_ref is not None else ', height only.'))
         return True
+
+    def _scan_path(self, trajectory, ref):
+        """Forward kinematics of every planned waypoint: (highest flange z in mm, largest and mean tilt in
+        deg from ref ignoring turns about global Z). None if the check itself fails."""
+        jt = trajectory.joint_trajectory
+        if not jt.points:
+            self.log.error('MoveIt returned an empty trajectory.')
+            return None
+        if not self._fk.wait_for_service(timeout_sec=5.0):
+            self.log.error(f'{NS}/compute_fk not available; cannot check the planned path. Not moving.')
+            return None
+        r_ref = _rot_q(ref)
+        top_z, worst, total = -math.inf, 0.0, 0.0
+        for i, pt in enumerate(jt.points):
+            req = GetPositionFK.Request(fk_link_names=[FLANGE_LINK])
+            req.header.frame_id = BASE_FRAME
+            req.robot_state.joint_state.name = list(jt.joint_names)
+            req.robot_state.joint_state.position = list(pt.positions)
+            res = self._call(self._fk, req, timeout=5.0)
+            if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
+                self.log.error(f'Forward kinematics failed for waypoint {i}; not moving.')
+                return None
+            pose = res.pose_stamped[0].pose
+            if not math.isfinite(pose.position.z):
+                self.log.error(f'Forward kinematics returned a non-finite height for waypoint {i}; not moving.')
+                return None
+            o = pose.orientation
+            top_z = max(top_z, pose.position.z * 1000.0)
+            tilt = _tilt_deg(r_ref, _rot_q((o.x, o.y, o.z, o.w)))
+            worst = max(worst, tilt)
+            total += tilt
+        return top_z, worst, total / len(jt.points)
 
     def _execute_trajectory(self, trajectory):
         """Execute a planned trajectory. True on success."""
@@ -606,7 +646,7 @@ class Robot:
 
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
                 velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None,
-                check_posture=False, descent_mm=0.0):
+                check_posture=False, descent_mm=0.0, max_z_mm=PATH_MAX_Z_MM):
         """MoveIt: move the cup (or flange if flange_target) to [x, y, z] with the tool looking `direction`
         ('+x', '-x', '+y', '-y' or 'down'), turned roll_deg about its own axis (joint 6),
         without the robot hitting itself or the tool box. Returns True when arrived.
@@ -614,7 +654,9 @@ class Robot:
         relative to this orientation (tilt about global X/Y at most PATH_TILT_TOL_DEG). The path is
         planned first, every waypoint is checked, and only then executed.
         check_posture: plan first and only move if joints 3, 4 and 5 are not below the flange at the
-        goal and at every DESCENT_CHECK_STEP_MM of the straight descent that follows (predicted with IK)."""
+        goal and at every DESCENT_CHECK_STEP_MM of the straight descent that follows (predicted with IK).
+        max_z_mm: absolute flange ceiling (default PATH_MAX_Z_MM; None disables); a plan with any waypoint
+        above it is rejected and replanned, up to PATH_PLANNING_ATTEMPTS times."""
         if direction not in TOOL_DIRECTIONS:
             raise ValueError(f'direction must be one of {list(TOOL_DIRECTIONS)}, not {direction!r}')
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
@@ -627,6 +669,9 @@ class Robot:
         else:
             # The cup is TOOL_LENGTH_MM in front of the flange along the tool axis.
             flange_m = [(c - TOOL_LENGTH_MM * a) / 1000.0 for c, a in zip(cup_mm, _tool_axis(orientation))]
+        if max_z_mm is not None and (not math.isfinite(max_z_mm) or flange_m[2] * 1000.0 > max_z_mm):
+            self.log.error('Target flange height exceeds the ceiling or the ceiling is invalid; not moving.')
+            return False
 
         if not self._move.wait_for_server(timeout_sec=10.0):
             self.log.error(f'MoveIt is not running ({NS}/move_action not found). '
@@ -664,19 +709,12 @@ class Robot:
         req.group_name = GROUP
         req.start_state.is_diff = True               # start from wherever the robot is now
         req.goal_constraints = [_goal_constraints(flange_m, orientation)]
-        if level_ref is not None:
-            # Carrying moves: Pilz LIN = straight line, orientation interpolated from start to goal.
-            # Both are level (only differ about global Z), so the tool never tilts and the height
-            # only changes linearly between the start and goal height. No random search (OMPL).
-            req.pipeline_id = 'pilz_industrial_motion_planner'
-            req.planner_id = 'LIN'
-            req.num_planning_attempts = 1
-        else:
-            req.num_planning_attempts = 5
+        req.pipeline_id = 'ompl'
+        req.num_planning_attempts = 5
         req.allowed_planning_time = PLANNING_TIME_S
         req.max_velocity_scaling_factor = velocity_scaling
         req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        goal.planning_options.plan_only = level_ref is not None or check_posture
+        goal.planning_options.plan_only = level_ref is not None or check_posture or max_z_mm is not None
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
@@ -684,30 +722,79 @@ class Robot:
         target_name = 'flange' if flange_target else 'cup'
         self.log.info(f'Moving to {label}: {target_name} at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
                       f'roll {roll_deg:+.0f} deg' + (', tool kept level (only turns about Z)' if level_ref else ''))
-        handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
-        if handle is None or not handle.accepted:
-            self.log.error('MoveIt did not accept the goal. Restart MoveIt: ros2 launch m1013_brick moveit.launch.py')
-            return False
-        result = self._wait(handle.get_result_async(), MOTION_TIMEOUT_S)
-        if result is None:
-            self.log.error(f'No result after {MOTION_TIMEOUT_S:.0f} s, cancelling the motion.')
-            self._wait(handle.cancel_goal_async(), 5.0)
-            return False
-        code = result.result.error_code.val
-        if code != MoveItErrorCodes.SUCCESS:
-            self.log.error(f'MoveIt failed: {_error_name(code)}. '
-                           'See the terminal running MoveIt (move_group) for details.')
-            return False
-        if goal.planning_options.plan_only:
-            traj = result.result.planned_trajectory
-            if level_ref is not None:
-                z_limits = (min(start_z_mm, flange_m[2] * 1000.0) - PATH_HEIGHT_TOL_MM,
-                            max(start_z_mm, flange_m[2] * 1000.0) + PATH_HEIGHT_TOL_MM)
-                if not self._path_stays_level(traj, level_ref, z_limits):
-                    return False
-            if check_posture and not self._posture_ok(traj, flange_m, orientation, descent_mm):
+        attempts = PATH_PLANNING_ATTEMPTS if max_z_mm is not None else 1
+        # Soft tilt preference (no hard limit): absolute tilt of every waypoint from the level target
+        # orientation, ignoring turns about global Z. Tilt already present at the start is not excused.
+        prefer_level = max_z_mm is not None and level_ref is None
+        best = None   # ((max tilt, mean tilt) deg, trajectory): flattest plan under the ceiling so far
+        chosen = None
+        for attempt in range(1, attempts + 1):
+            if max_z_mm is not None:
+                self.log.info(f'Planning attempt {attempt}/{attempts}: flange ceiling {max_z_mm:g} mm.')
+            handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
+            if handle is None or not handle.accepted:
+                self.log.error('MoveIt did not accept the goal. Restart MoveIt: ros2 launch m1013_brick moveit.launch.py')
                 return False
-            if not self._execute_trajectory(traj):
+            result = self._wait(handle.get_result_async(), MOTION_TIMEOUT_S)
+            if result is None:
+                self.log.error(f'No result after {MOTION_TIMEOUT_S:.0f} s, cancelling the motion.')
+                self._wait(handle.cancel_goal_async(), 5.0)
+                return False
+            code = result.result.error_code.val
+            if code != MoveItErrorCodes.SUCCESS:
+                self.log.error(f'MoveIt failed: {_error_name(code)}. '
+                               'See the terminal running MoveIt (move_group) for details.')
+                if max_z_mm is not None and code == MoveItErrorCodes.PLANNING_FAILED:
+                    continue
+                return False
+            if not goal.planning_options.plan_only:
+                chosen = True   # MoveIt already executed the move
+                break
+            traj = result.result.planned_trajectory
+            if prefer_level:
+                scan = self._scan_path(traj, orientation)
+                if scan is None:
+                    return False
+                top_z, tilt, mean_tilt = scan
+                if top_z > max_z_mm:
+                    self.log.warning(f'Plan {attempt}: flange reaches z = {top_z:.1f} mm '
+                                     f'(ceiling {max_z_mm:g}); rejecting this plan.')
+                    continue
+                if best is None or (tilt, mean_tilt) < best[0]:
+                    best = ((tilt, mean_tilt), traj)
+                if tilt <= PATH_TILT_PREFERRED_DEG:
+                    self.log.info(f'Plan {attempt}: max tilt {tilt:.1f} deg from level, '
+                                  f'top z {top_z:.0f} mm; using it.')
+                    chosen = traj
+                    break
+                self.log.info(f'Plan {attempt}: tilts the brick up to {tilt:.1f} deg from level '
+                              f'(mean {mean_tilt:.1f}; preferred <= {PATH_TILT_PREFERRED_DEG:g}); '
+                              'trying for a flatter one.')
+                continue
+            if level_ref is not None or max_z_mm is not None:
+                z_limits = (min(start_z_mm, flange_m[2] * 1000.0) - PATH_HEIGHT_TOL_MM,
+                            PATH_MAX_Z_MM) if level_ref is not None else (-math.inf, max_z_mm)
+                if max_z_mm is not None:
+                    z_limits = (z_limits[0], min(z_limits[1], max_z_mm))
+                path_ok = self._path_stays_level(traj, level_ref, z_limits)
+                if path_ok is None:
+                    return False
+                if not path_ok:
+                    continue
+            chosen = traj
+            break
+        if chosen is None and best is not None:
+            self.log.warning(f'No plan within {PATH_TILT_PREFERRED_DEG:g} deg of level after {attempts} '
+                             f'attempt(s); using the flattest one under the ceiling (max {best[0][0]:.1f} deg, '
+                             f'mean {best[0][1]:.1f} deg).')
+            chosen = best[1]
+        if chosen is None:
+            self.log.error(f'No acceptable path after {attempts} planning attempt(s); not moving.')
+            return False
+        if chosen is not True:
+            if check_posture and not self._posture_ok(chosen, flange_m, orientation, descent_mm):
+                return False
+            if not self._execute_trajectory(chosen):
                 return False
         if not self.wait_until_still():
             self.log.error('The robot did not come to rest after the MoveIt move')
@@ -842,7 +929,7 @@ class Robot:
         return True
 
     def touch_down(self, above_mm, direction, max_descent_mm, roll_deg=TOOL_ROLL_DEG, label='B',
-                   flange_target=False, keep_level=False, lift_back=False, check_posture=False):
+                   flange_target=False, keep_level=False, lift_back=False, check_posture=False, max_z_mm=PATH_MAX_Z_MM):
         """Go above a brick with MoveIt, then slowly down until contact (at most max_descent_mm).
         above_mm is a cup position by default, or a flange position if flange_target is True.
         max_descent_mm <= 0 only does the MoveIt move.
@@ -851,12 +938,14 @@ class Robot:
         only turn the tool about the global Z axis (see move_to level_ref).
         check_posture: refuse the point if joints 3-5 would be below the flange there or at the bottom
         of the descent (see move_to).
+        max_z_mm: height-only travel ceiling, with replanning before any execution (see move_to).
         lift_back: after the descent (contact or not) go straight up the same distance it went down.
         Returns True on contact (or no descent asked), False if no contact was found, None on an error."""
         level_ref = self._level_ref if keep_level else None
         if not self.move_to(above_mm, direction, roll_deg, label=f'{label} (above the brick)',
                             flange_target=flange_target, level_ref=level_ref,
-                            check_posture=check_posture, descent_mm=max(max_descent_mm, 0.0)):
+                            check_posture=check_posture, descent_mm=max(max_descent_mm, 0.0),
+                            max_z_mm=max_z_mm):
             return None
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
         if keep_level and self._level_ref is None:
