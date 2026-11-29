@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Brick pattern: for every point, move above it, slowly down until contact (at most the max descent),
 then straight back up the same distance before moving on to the next point.
-The first move sets the tool orientation; after that the tool only turns about the global Z axis (rz),
-so a held brick is never tilted (at most PATH_TILT_TOL_DEG, robot_config.py).
+Every point is reached in its own tool orientation. With KEEP_TOOL_LEVEL the moves after the first are
+straight lines (MoveIt Pilz LIN): the tool only turns about the global Z axis (rz) and the height only
+changes between start and goal; every planned waypoint is checked before moving (robot_config.py).
 Edit the SETTINGS below; everything else is in robot_config.py and robot_motion.py.
 
     ros2 run m1013_brick brick_pattern.py
@@ -13,7 +14,7 @@ Needs the robot driver and MoveIt running:
 """
 import sys
 
-from robot_config import TOOL_ROLL_DEG
+from robot_config import CHECK_ARM_ABOVE_FLANGE, TOOL_ROLL_DEG
 from robot_motion import TOOL_DIRECTIONS, Robot, _qmul, _qz, turns_only_about_z
 
 # ======================= SETTINGS =======================
@@ -26,10 +27,11 @@ PATTERN = [
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
     ([-685.0, 0.0, 400.0], DIRECTION, MAX_DESCENT_MM),
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
-    ([-785.0, 300.0, 400.0], '-y', MAX_DESCENT_MM),
+    ([-585.0, -210.0, 400.0], '+y', MAX_DESCENT_MM),
     ([-685.0, -510.0, 400.0], DIRECTION, 0.0),             # last point: only move above, no descent
 ]
 REPEAT = 1                  # how many times to run the whole PATTERN
+KEEP_TOOL_LEVEL = True      # after the first point: straight-line travel, no tilt, no extra height
 STOP_IF_NO_CONTACT = False  # True: stop the pattern when a descent touches nothing (after lifting back up)
 # ========================================================
 
@@ -47,7 +49,7 @@ def pattern_problems():
 
 
 def main():
-    bad = pattern_problems()
+    bad = pattern_problems() if KEEP_TOOL_LEVEL else []
     if bad:
         print('These pattern points would tilt the tool compared with the first point: ' + ', '.join(bad),
               file=sys.stderr)
@@ -63,7 +65,8 @@ def main():
                 step += 1
                 result = robot.touch_down(above_mm, direction, max_descent_mm,
                                           label=f'step {step}/{total}', flange_target=True,
-                                          keep_level=True, lift_back=True)
+                                          keep_level=KEEP_TOOL_LEVEL, lift_back=True,
+                                          check_posture=CHECK_ARM_ABOVE_FLANGE)
                 if result is None or (result is False and STOP_IF_NO_CONTACT):
                     robot.log.error(f'Step {step}/{total} failed; stopping the pattern.')
                     return 1

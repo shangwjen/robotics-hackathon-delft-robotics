@@ -1,3 +1,0 @@
-# Optional YOLO cross-check (oriented boxes). CPU-only torch keeps the download small:
-#   .venv/bin/pip install -r requirements-yolo.txt --extra-index-url https://download.pytorch.org/whl/cpu
-ultralytics>=8.3

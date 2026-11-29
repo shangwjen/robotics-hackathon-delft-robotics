@@ -1,5 +1,0 @@
-{
-  "estimate": true,
-  "note": "ROUGH ESTIMATE from the iPhone scan + photo IMG_6221: TCP = centroid of the three cup faces (uncompressed), tool z out of the cups, tool x along the bracket (flange axis). Cups ~33 mm diameter, ~25 mm tall. ASSUMED: cups look along flange +X; flange face 60 +/- 15 mm before the cup group. Replace with teach_tcp.py output.",
-  "posx": [62.7, -8.3, 56.1, 0.0, 90.0, -180.0]
-}
