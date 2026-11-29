@@ -1,0 +1,1 @@
+var e=`/robotics-hackathon-delft-robotics/Public%20presentation/logos/tudelft.png`,t=`/robotics-hackathon-delft-robotics/Public%20presentation/logos/tno.png`;export{e as n,t};

@@ -1,0 +1,1 @@
+var e=`/robotics-hackathon-delft-robotics/Public%20presentation/logos/delft-robotics-bricks.svg`;export{e as t};
