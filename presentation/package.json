@@ -1,0 +1,20 @@
+{
+  "name": "delft-robotics-pipeline-slides",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "slidev --open",
+    "build": "slidev build",
+    "export": "slidev export",
+    "build:pages": "slidev build --base \"/robotics-hackathon-delft-robotics/Public%20presentation/\" --out \"../Public presentation\" && touch \"../Public presentation/.nojekyll\" && rm -f \"../Public presentation/_redirects\" \"../Public presentation/404.html\""
+  },
+  "dependencies": {
+    "@slidev/cli": "^53.2.0",
+    "@slidev/theme-default": "latest",
+    "three": "^0.187.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0"
+  }
+}

@@ -1,0 +1,29 @@
+/* Delft Robotics design language: porcelain white, cobalt navy and Delft blue, herringbone brick shapes. */
+:root {
+  --dr-ink: #142C57;
+  --dr-navy: #183E87;
+  --dr-blue: #4779CC;
+  --dr-pale: #E8EEF8;
+  --dr-porcelain: #F6F8FC;
+}
+.slidev-layout { color: var(--dr-ink); }
+.slidev-layout h1, .slidev-layout h2, .slidev-layout h3 {
+  font-family: 'DIN Alternate', 'DIN Condensed', 'Barlow', 'Arial Narrow', 'Inter', sans-serif;
+  color: var(--dr-ink);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.slidev-layout h1 { font-size: 2.4rem; margin-bottom: 0.9rem; }
+.slidev-layout h1::before {
+  /* small herringbone brick pair in front of every slide title */
+  content: '';
+  display: inline-block;
+  width: 0.42em; height: 0.9em; margin-right: 0.35em; vertical-align: -0.08em;
+  border-radius: 3px;
+  background: linear-gradient(var(--dr-blue), var(--dr-blue)) left / 40% 100% no-repeat,
+              linear-gradient(var(--dr-navy), var(--dr-navy)) right top / 48% 45% no-repeat;
+}
+.slidev-layout.no-mark h1::before, .slidev-layout .no-mark h1::before { display: none; }
+.slidev-layout a { color: var(--dr-navy); }
+.slidev-layout code { color: var(--dr-navy); background: var(--dr-pale); }
+.dr-tag { display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dr-blue); }
