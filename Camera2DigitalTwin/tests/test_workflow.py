@@ -120,7 +120,7 @@ class CaptureWorkflowTests(unittest.TestCase):
         self.assertEqual(workflow.capture.evaluation, baseline)
         self.assertEqual(workflow.capture.evaluation["placed_count"], 1)
 
-    def test_depth_distinguishes_a_wrong_brick_from_an_obstruction(self):
+    def test_layout_assigns_bricks_and_keeps_unrecognized_depth_inconclusive(self):
         rows, cols = np.indices((110, 220))
         x, y = cols * 0.005, rows * 0.005
         boxes = [[0, 0, 0.2, 0.1], [0.23, 0, 0.43, 0.1], [0.46, 0, 0.66, 0.1],
@@ -130,15 +130,116 @@ class CaptureWorkflowTests(unittest.TestCase):
         z = np.zeros(x.shape)
         z[(x < 0.2) & (y < 0.1)] = 0.08
         z[(x >= 0.25) & (x < 0.35) & (y < 0.1)] = 0.08
-        obstacle = (x >= 0.50) & (x < 0.565) & (y >= 0.012) & (y < 0.072)
+        small_patch = (x >= 0.50) & (x < 0.565) & (y >= 0.012) & (y < 0.072)
         valid = np.ones(z.shape, dtype=bool)
         for height in (0.17, 0.08):
-            with self.subTest(obstacle_height=height):
-                z[obstacle] = height
+            with self.subTest(patch_height=height):
+                z[small_patch] = height
                 xyz = np.stack((x, y, z), axis=-1)
                 measured, unassigned = observe_layout(xyz, valid, slots, 0.02, size_m=(0.90, 0.50))
-                self.assertEqual([result["state"] for result in measured], ["placed", "misplaced", "blocked", "empty"])
+                self.assertEqual([result["state"] for result in measured], ["placed", "misplaced", "review", "empty"])
                 self.assertEqual([brick["brick_type"] for brick in unassigned], ["square"])
+
+    def test_depth_below_bedding_leaves_slot_unverified(self):
+        slots = [{"id": "A", "bounds_m": [0, 0, 0.10, 0.10], "kind": "square", "height_m": 0.08}]
+        rows, cols = np.indices((42, 42))
+        x, y = cols * 0.005 - 0.05, rows * 0.005 - 0.05
+        below_bed = (x >= 0) & (x < 0.1) & (y >= 0) & (y < 0.1)
+        xyz = np.stack((x, y, np.where(below_bed | (x >= 0.1), -0.10, 0)), axis=-1)
+        valid = np.ones(x.shape, dtype=bool)
+        result, _ = observe_layout(xyz, valid, slots, 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(result[0]["state"], "review")
+        result, _ = observe_layout(xyz, ~below_bed, slots, 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(result[0]["state"], "unknown")
+        xyz[below_bed, 2] = 0
+        result, _ = observe_layout(xyz, valid, slots, 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(result[0]["state"], "empty")
+
+    def test_joints_separate_bricks_without_hiding_a_missing_brick(self):
+        slots = [{"id": label, "bounds_m": box, "kind": kind, "height_m": 0.08}
+                 for label, box, kind in [("A", [0, 0, 0.10, 0.10], "square"),
+                                          ("B", [0.10, 0, 0.30, 0.10], "rectangle"),
+                                          ("C", [0.30, 0, 0.40, 0.10], "square")]]
+        rows, cols = np.indices((26, 86))
+        x, y = (cols + 0.5) * 0.005, (rows + 0.5) * 0.005
+        first_top = (x > 0.010) & (x < 0.090)
+        second_top = (x > 0.110) & (x < 0.290)
+        tops = (first_top | second_top) & (y > 0.010) & (y < 0.090)
+        valid = np.ones(tops.shape, dtype=bool)
+        no_joint_returns = ~((x >= 0.090) & (x < 0.110))
+        xyz = np.stack((x, y, tops * 0.08), axis=-1)
+
+        for samples in (valid, no_joint_returns):
+            results, loose = observe_layout(xyz, samples, slots, 0.02, size_m=(0.40, 0.10))
+            self.assertEqual([slot["state"] for slot in results], ["placed", "placed", "empty"])
+            self.assertEqual(loose, [])
+
+    def test_shifted_top_is_matched_once_and_joint_spill_does_not_flag_neighbor(self):
+        slots = [{"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "kind": "square", "height_m": 0.08},
+                 {"id": "B", "bounds_m": [0.1, 0, 0.2, 0.1], "kind": "square", "height_m": 0.08},
+                 {"id": "C", "bounds_m": [0.2, 0, 0.3, 0.1], "kind": "square", "height_m": 0.08}]
+        rows, cols = np.indices((25, 70))
+        x, y = (cols + 0.5) * 0.005, (rows + 0.5) * 0.005
+        valid = np.ones(x.shape, dtype=bool)
+
+        def measure(left):
+            z = ((x >= left) & (x < left + 0.10) & (y < 0.10)) * 0.08
+            z[5, 25:28] = 0.13
+            return observe_layout(np.stack((x, y, z), axis=-1), valid, slots, 0.02, size_m=(0.30, 0.10))
+
+        placed, loose = measure(0.080)
+        self.assertIn(placed[0]["state"], ("empty", "review"))
+        self.assertEqual([slot["state"] for slot in placed[1:]], ["placed", "empty"])
+        self.assertEqual(loose, [])
+
+        misplaced, loose = measure(0.060)
+        self.assertEqual([slot["state"] for slot in misplaced], ["misplaced", "misplaced", "empty"])
+        self.assertEqual(len(loose), 1)
+
+    def test_sparse_bedding_must_span_the_slot_to_verify_it_empty(self):
+        slot = {"id": "A", "bounds_m": [0, 0, 0.1, 0.1], "kind": "square", "height_m": 0.08}
+        rows, cols = np.indices((4, 4))
+        x, y = 0.012 + (cols + 0.5) * 0.019, 0.012 + (rows + 0.5) * 0.019
+        xyz = np.stack((x, y, np.zeros(x.shape)), axis=-1)
+        spread = np.array([[1, 0, 1, 0], [0, 1, 0, 1], [1, 1, 1, 0], [0, 1, 1, 1]], dtype=bool)
+        clustered = np.array([[1, 0, 1, 0], [1, 1, 1, 0], [1, 1, 0, 0], [1, 1, 1, 0]], dtype=bool)
+
+        clear, _ = observe_layout(xyz, spread, [slot], 0.02, size_m=(0.10, 0.10))
+        unclear, _ = observe_layout(xyz, clustered, [slot], 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(clear[0]["state"], "empty")
+        self.assertEqual(unclear[0]["state"], "review")
+
+    def test_reset_session_discards_capture_fit_and_brick_progress(self):
+        workflow = self.workflow
+        capture_id = self.freeze(workflow, {self.slot})
+        workflow.detect(capture_id)
+        workflow.calibrate(capture_id, self.slot)
+        workflow.evaluate(capture_id)
+        self.assertEqual(workflow.scheduler.slots[self.slot].status, SlotStatus.PLACED)
+
+        workflow.reset_session()
+        self.assertIsNone(workflow.capture)
+        self.assertIsNone(workflow.calibration)
+        self.assertIsNone(workflow.scheduler.checked_capture)
+        self.assertTrue(all(slot.status == SlotStatus.EMPTY for slot in workflow.scheduler.slots.values()))
+        self.assertGreater(self.freeze(workflow, {self.slot}), capture_id)
+        with self.assertRaises(LookupError):
+            workflow.require_capture(capture_id)
+
+    def test_table_variation_with_depth_offset_is_clear_bedding(self):
+        slot = {"id": "A", "bounds_m": [0, 0, 0.10, 0.10], "kind": "square", "height_m": 0.08}
+        rows, cols = np.indices((32, 32))
+        x, y = cols * 0.005 - 0.03, rows * 0.005 - 0.03
+        z = np.where(x < 0.05, 0.024, -0.026)
+        xyz = np.stack((x, y, z), axis=-1)
+        valid = np.ones(z.shape, dtype=bool)
+        results, loose = observe_layout(xyz, valid, [slot], 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(results[0]["state"], "empty")
+        self.assertEqual(loose, [])
+
+        xyz[(x >= 0.03) & (x < 0.08), 2] = 0.05
+        results, _ = observe_layout(xyz, valid, [slot], 0.02, size_m=(0.10, 0.10))
+        self.assertEqual(results[0]["state"], "review")
 
     def test_broad_brick_height_surface_needs_review(self):
         slots = [{"id": str(i), "bounds_m": box, "height_m": 0.08} for i, box in enumerate(
@@ -162,7 +263,6 @@ class CaptureWorkflowTests(unittest.TestCase):
         xyz = np.stack((cols * 0.005, rows * 0.005, z), axis=-1)
         results, _ = observe_layout(xyz, np.ones(z.shape, dtype=bool), [slot], 0.02, size_m=TRIAL_SIZE_M)
         self.assertEqual(results[0]["state"], "empty")
-        self.assertEqual(results[0]["off_height_support"], 0.0)
 
     def test_side_shared_with_an_empty_neighbor_counts_one_brick(self):
         slot = {"id": "A", "bounds_m": [0.14, 0.21, 0.34, 0.31], "height_m": 0.08, "kind": "rectangle"}

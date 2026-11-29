@@ -17,7 +17,7 @@ import cv2
 
 from .observe import Analyzer
 from .markers import marker_image
-from .plan import APP_ROOT, load_config, load_plan
+from .plan import APP_ROOT, REPO_ROOT, load_config, load_plan
 from .source import source_frames
 from .workflow import CaptureWorkflow
 
@@ -161,12 +161,12 @@ class Monitor:
                 and time.monotonic() - self.updated_at < max(5, 2 * self.args.interval))
 
     def capture_action(self, action, capture_id=None, slot_id=None, point=None, references=None):
-        if action in ("capture", "evaluate-latest"):
-            with self.lock:
-                if not self.is_fresh():
-                    raise ValueError("Wait for a fresh depth frame before capturing.")
-                snapshot = self.latest_frame
         with self.workflow_lock:
+            if action in ("capture", "evaluate-latest"):
+                with self.lock:
+                    if not self.is_fresh() or self.latest_frame is None:
+                        raise ValueError("Wait for a fresh depth frame before capturing.")
+                    snapshot = self.latest_frame
             if action == "capture":
                 self.workflow.freeze(snapshot)
                 message = f"Captured frame {self.workflow.capture.id}."
@@ -216,6 +216,13 @@ class Monitor:
             elif action == "reset":
                 self.workflow.reset_calibration()
                 message = "Bedding calibration reset."
+            elif action == "reset-all":
+                self.workflow.reset_session()
+                if self.args.mode == "demo":
+                    with self.lock:
+                        self.args.demo_placed_slots = frozenset()
+                        self.latest_frame = None
+                message = "Calibration session cleared. Capture a new depth frame to begin."
             else:
                 raise LookupError("Unknown capture action.")
             summary = self.workflow.summary()
@@ -251,13 +258,17 @@ class Monitor:
 
 
 class Handler(BaseHTTPRequestHandler):
+    WEB_ROOT = APP_ROOT / "web"
+    BRAND_ROOT = REPO_ROOT / "work" / "team-branding"
     PAGES = {
-        "/dashboard": ("index.html", "text/html; charset=utf-8"),
-        "/operator": ("operator.html", "text/html; charset=utf-8"),
-        "/markers.html": ("markers.html", "text/html; charset=utf-8"),
-        "/overlay.js": ("overlay.js", "text/javascript; charset=utf-8"),
-        "/operator.js": ("operator.js", "text/javascript; charset=utf-8"),
-        "/operator.css": ("operator.css", "text/css; charset=utf-8"),
+        "/dashboard": (WEB_ROOT / "index.html", "text/html; charset=utf-8"),
+        "/operator": (WEB_ROOT / "operator.html", "text/html; charset=utf-8"),
+        "/markers.html": (WEB_ROOT / "markers.html", "text/html; charset=utf-8"),
+        "/overlay.js": (WEB_ROOT / "overlay.js", "text/javascript; charset=utf-8"),
+        "/operator.js": (WEB_ROOT / "operator.js", "text/javascript; charset=utf-8"),
+        "/operator.css": (WEB_ROOT / "operator.css", "text/css; charset=utf-8"),
+        "/brand/delft-robotics-full.png": (BRAND_ROOT / "delft-robotics-full.png", "image/png"),
+        "/brand/delft-robotics-bricks.svg": (BRAND_ROOT / "delft-robotics-bricks.svg", "image/svg+xml"),
     }
 
     def __init__(self, *args, monitor, operator=False, **kwargs):
@@ -283,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
         page = ("/operator" if self.operator else "/dashboard") if path == "/" else path
         if page in self.PAGES:
             filename, content_type = self.PAGES[page]
-            return self.send_body((APP_ROOT / "web" / filename).read_bytes(), content_type)
+            return self.send_body(filename.read_bytes(), content_type)
         if path == "/api/status":
             return self.send_json(self.monitor.status())
         if path == "/api/placement-status":
@@ -314,6 +325,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_body(png.tobytes(), "image/png")
         self.send_json({"error": "Not found"}, 404)
 
+    def read_action_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= length <= 4096:
+            raise ValueError("Invalid request size.")
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("Expected a JSON object.")
+        return body
+
     def do_POST(self):
         path = urlsplit(self.path).path.strip("/").split("/")
         try:
@@ -327,18 +347,15 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.monitor.capture_action("simulate")
             elif path == ["api", "calibration", "reset"]:
                 result = self.monitor.capture_action("reset")
+            elif path == ["api", "calibration", "reset-all"]:
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json({"error": "Full reset requires a JSON request."}, 415)
+                result = self.monitor.capture_action("reset-all")
             elif (len(path) == 4 and path[:2] == ["api", "capture"]
                   and path[3] in ("detect", "calibrate", "evaluate", "locate-marker")):
                 if path[3] == "detect" and self.headers.get_content_type() != "application/json":
                     return self.send_json({"error": "Plane detection requires a JSON request."}, 415)
-                body = {}
-                if path[3] in ("calibrate", "locate-marker"):
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if not 0 <= length <= 4096:
-                        raise ValueError("Invalid calibration request size.")
-                    body = json.loads(self.rfile.read(length) or b"{}")
-                    if not isinstance(body, dict):
-                        raise ValueError("Invalid calibration request.")
+                body = self.read_action_body() if path[3] in ("calibrate", "locate-marker") else {}
                 result = self.monitor.capture_action(path[3], int(path[2]), body.get("slot_id"), body.get("point"),
                                                      body.get("references"))
             else:
@@ -363,8 +380,8 @@ def main():
     parser.add_argument("--operator-port", type=int, default=8099, help="Guided dashboard port (0 disables the second listener)")
     parser.add_argument("--mode", choices=("live", "demo", "replay"), default="live")
     parser.add_argument("--ip", default=os.environ.get("IFM3D_IP", "169.254.139.12"))
-    parser.add_argument("--camera-port", default="port1")
-    parser.add_argument("--rgb-port", default="port3", help="Fixed 2D port, or off")
+    parser.add_argument("--camera-port", default="port4")
+    parser.add_argument("--rgb-port", default="port2", help="Fixed 2D port, or off")
     parser.add_argument("--config", type=Path, default=APP_ROOT / "config.json")
     parser.add_argument("--interval", type=float, help="minimum seconds between updates (live 0.2, demo/replay 0.5)")
     parser.add_argument("--demo-bricks", type=int, default=4)

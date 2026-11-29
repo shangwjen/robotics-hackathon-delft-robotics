@@ -73,7 +73,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(scheduler.slots["A"].status, "placed")
         self.assertEqual(scheduler.summary()["next_command"]["slot_id"], "B")
 
-    def test_checked_obstructions_stop_sequence_and_corrections_update_progress(self):
+    def test_brick_overlap_and_uncertain_depth_stop_sequence(self):
         scheduler = self.scheduler
         for capture_id, state in enumerate(("blocked", "misplaced", "unknown"), start=1):
             scheduler.observe(capture_id, capture_id, observations(first=state))

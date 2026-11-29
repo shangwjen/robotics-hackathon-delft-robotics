@@ -10,9 +10,9 @@ services:
       - --mode
       - "${TWIN_MODE:-live}"
       - --camera-port
-      - "${TWIN_CAMERA_PORT:-port1}"
+      - "${TWIN_CAMERA_PORT:-port4}"
       - --rgb-port
-      - "${TWIN_RGB_PORT:-port3}"
+      - "${TWIN_RGB_PORT:-port2}"
       - --replay
       - "${TWIN_REPLAY:-data/captures}"
       - --demo-bricks

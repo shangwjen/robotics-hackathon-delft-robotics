@@ -12,7 +12,7 @@ TWIN_MODE=demo TWIN_DEMO_BRICKS=1 docker compose up --build
 
 Open [http://127.0.0.1:8092/](http://127.0.0.1:8092/) in your Windows browser. Choose the first slot in the selector for this demo. Press Ctrl+C to return to the Ubuntu prompt, then run `docker compose up --build -d` for the live feed.
 
-Live mode defaults to VPU `169.254.139.12`, **`port3` for RGB** and **`port1` for depth**. Set both fixed streams to **RUN**. Camera2Motion2 can continue using wrist `port4`.
+Live mode defaults to VPU `169.254.139.12`, **`port2` for RGB** and **`port4` for depth**. Set both fixed streams to **RUN**.
 
 Override the VPU with `IFM3D_IP`, the depth port with `TWIN_CAMERA_PORT`, or the RGB port with `TWIN_RGB_PORT` (use `off` for a depth-only setup). For an offline check, put a Brick Vision capture with organized `xyz`, `amplitude`, and `confidence` arrays into `data/captures/` and run `TWIN_MODE=replay docker compose up`.
 
@@ -23,6 +23,7 @@ Open [http://127.0.0.1:8099/](http://127.0.0.1:8099/) for the guided UI. It runs
 1. In **Calibration**, prepare the bed, capture the depth frame, click each planned reference slot, then mark the center of its physical brick top in the left image. Review your list and choose **Calibrate bed**.
 2. In **Overview**, choose **Capture & evaluate**. The depth image appears on the left, the plan on the right, and the ordered slot statuses below. **Next up** shows the scheduler's next slot, and **In progress** shows its current job when available. Select a slot in either the plan or the sequence to inspect its target and depth result.
 3. To refit the bed, open **Calibration**, choose **Reset calibration**, and confirm. This clears the shared fit and current layout check. The guide stays in Calibration and takes you directly to **Link bricks** on the current capture, or **Capture** when no depth frame is saved.
+4. To start over, choose **Reset entire session**. It clears the calibration, frozen capture, linked references, layout check, and scheduler progress. Start calibration again with a fresh capture.
 
 ## Captures and plane detection
 
@@ -89,9 +90,9 @@ After **Evaluate layout**, the dashboard shows the next brick and its step in th
 | In transit | Pickup has started. This status lasts through place and post-placement verification. |
 | Placed | Depth confirms the expected footprint or a compatible group of touching bricks. |
 | Misplaced | A recognizable brick is in the wrong slot or does not fit the expected footprint, or the completed placement is missing from the next depth check. |
-| Blocked | Depth shows an obstruction that cannot be matched to a brick type. |
+| Overlapping brick | A detected brick assigned to another slot extends into this one. |
 
-**Capture → Evaluate layout** updates the observations. The scheduler holds at a blocked, misplaced, or uncertain slot until a later check resolves it. Coarse depth can leave touching bricks indistinguishable, so this check is separate from the future positioning quality score.
+**Capture → Evaluate layout** checks for bricks and clear bedding. Depth within 30 mm of the fitted plane counts as bedding. The depth check samples inside each slot, leaving a 12 mm margin at each edge for joints and mixed depth returns. Sparse bedding measurements can verify an empty slot when they span the interior. Individually measured brick tops can tolerate up to 22 mm of center error when the brick type, angle, and footprint agree with the slot. The scheduler waits at slots with substantial brick overlap, misplaced bricks, or inconclusive depth. Coarse depth can leave touching bricks indistinguishable, so this check is separate from the future positioning quality score.
 
 The scheduler is standalone. It prepares `pick` and `place` commands in the `trial_bed` frame and keeps its state in memory. In demo mode, **Simulate next step** advances pickup and placement. After simulated placement finishes, capture and evaluate the updated scene to verify the slot and queue the next one.
 

@@ -118,6 +118,7 @@ dialog::backdrop { background: #080c10bc; }
       <button type="button" id="calibrate" disabled>Calibrate from brick tops</button>
       <button type="button" id="evaluate" disabled>Evaluate layout</button>
       <button type="button" id="clearCalibration" disabled>Reset calibration</button>
+      <button type="button" id="fullReset" disabled>Reset entire session</button>
     </div>
     <p id="message" role="status">Connecting…</p>
     <p id="calibrationDetail" class="muted" hidden></p>
@@ -160,7 +161,7 @@ dialog::backdrop { background: #080c10bc; }
       <p id="schematicHint" class="muted"></p>
       <div class="legend">
         <span><b class="empty"></b>Empty slot</span><span><b class="placed"></b>Depth verified</span>
-        <span><b class="obstructed"></b>Blocked or misplaced</span><span><b class="review"></b>Depth inconclusive</span>
+        <span><b class="obstructed"></b>Misplaced / overlapping brick</span><span><b class="review"></b>Depth inconclusive</span>
         <span><b class="unassigned"></b>Unassigned brick</span>
         <span><b class="selected"></b>Reference slot</span>
       </div>
@@ -230,7 +231,7 @@ let referenceCapture = null, referenceKey = "";
 const brickDialog = byId("brickDialog"), brickDepth = byId("brickDepth");
 const slotPopup = byId("slotPopup");
 const slotLabels = {empty: "Empty", next_up: "Next up", in_transit: "In transit", placed: "Placed",
-  misplaced: "Misplaced", blocked: "Blocked", review: "Needs review", unknown: "Unknown"};
+  misplaced: "Misplaced", blocked: "Overlapping brick", review: "Needs review", unknown: "Unknown"};
 let openedSlot = null, popupKey = "";
 byId("top").onclick = () => overlay.top();
 byId("reset").onclick = () => overlay.reset();
@@ -319,6 +320,11 @@ brickDepth.onclick = event => {
   drawStatus(currentStatus);
 };
 byId("clearCalibration").onclick = () => act("/api/calibration/reset");
+byId("fullReset").onclick = () => {
+  if (window.confirm("Clear the bed fit, frozen capture, linked references and schedule? Calibration will start with a new capture.")) {
+    return act("/api/calibration/reset-all");
+  }
+};
 const markerDialog = byId("markerDialog");
 byId("locateMarker").onclick = () => {
   const capture = capturedFrame();
@@ -378,6 +384,13 @@ async function act(path, body, freeze = false) {
     if (!response.ok) throw new Error(workflow.error || String(response.status));
     if (freeze) showCapture = true;
     if (path === "/api/calibration/reset") references.clear();
+    if (path === "/api/calibration/reset-all") {
+      references.clear();
+      byId("refSlot").value = "";
+      closeSlotPopup();
+      overlay.setSelected("");
+      showCapture = true;
+    }
     currentStatus = {...currentStatus, workflow};
     return true;
   } catch (error) {
@@ -672,6 +685,7 @@ function drawStatus(status) {
   byId("calibrate").disabled = busy || !hasDepth || !linked.length || Boolean(calibration);
   byId("evaluate").disabled = busy || !hasDepth || !calibration;
   byId("clearCalibration").disabled = busy || !calibration;
+  byId("fullReset").disabled = busy || !(calibration || capture);
   byId("refSlot").disabled = busy || Boolean(calibration);
   byId("pickBrick").hidden = Boolean(calibration);
   byId("pickBrick").disabled = busy || !hasDepth || !selected || Boolean(calibration);

@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f5f7f7">
+  <meta name="theme-color" content="#f3f5f8">
   <title>Brick laying · Camera2DigitalTwin</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/delft-robotics-bricks.svg">
   <link rel="stylesheet" href="/operator.css">
   <script src="/operator.js" defer></script>
 </head>
 <body>
   <header class="masthead">
     <div class="wrap masthead-inner">
-      <a class="brand" href="#welcome"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Camera2DigitalTwin<small>Brick laying workspace</small></span></a>
+      <a class="brand" href="#welcome" aria-label="Delft Robotics home"><img src="/brand/delft-robotics-full.png" width="2400" height="970" alt="Delft Robotics"></a>
       <nav aria-label="Operator pages">
         <a href="#welcome" data-page="welcome">Welcome</a>
         <a href="#calibration" data-page="calibration">Calibration</a>
@@ -45,7 +46,7 @@
     </section>
 
     <section id="calibration" class="page" aria-labelledby="calibrationTitle" hidden>
-      <div class="page-head"><div><h1 id="calibrationTitle" tabindex="-1">Calibrate the bed</h1><p>Match physical brick tops to their planned positions.</p></div><button id="resetCalibration" type="button" hidden>Reset calibration</button></div>
+      <div class="page-head"><div><h1 id="calibrationTitle" tabindex="-1">Calibrate the bed</h1><p>Match physical brick tops to their planned positions.</p></div><div class="actions"><button id="resetCalibration" type="button" hidden>Reset calibration</button><button id="fullReset" type="button" disabled>Reset entire session</button></div></div>
       <ol class="stepper" aria-label="Calibration steps">
         <li><button type="button" data-step="0"><span>1</span> Prepare</button></li>
         <li><button type="button" data-step="1"><span>2</span> Capture</button></li>
@@ -102,7 +103,7 @@
         <section class="panel" aria-labelledby="overviewPlanTitle">
           <div class="panel-head"><div><h2 id="overviewPlanTitle">Layout schematic</h2><span class="muted" id="planSize"></span></div><span class="tag" id="layoutState" data-tone="idle">Awaiting evaluation</span></div>
           <div class="drawing"><div class="bed" id="overviewPlan" aria-label="Layout slots in top view"></div><span class="axis axis-y">Y</span><span class="axis axis-x">X</span></div>
-          <ul class="legend" aria-label="Depth result colors"><li data-tone="good">Placed</li><li data-tone="idle">Empty</li><li data-tone="review">Needs review</li><li data-tone="alert">Obstructed</li><li data-tone="loose">Unassigned</li></ul>
+          <ul class="legend" aria-label="Layout status colors"><li data-tone="good">Placed</li><li data-tone="idle">Empty</li><li data-tone="review">Needs review</li><li data-tone="alert">Misplaced / overlapping brick</li><li data-tone="loose">Unassigned</li></ul>
         </section>
       </div>
       <section class="panel sequence" aria-labelledby="sequenceTitle">
@@ -113,7 +114,7 @@
   </main>
 
   <dialog id="resetDialog" aria-labelledby="resetTitle">
-    <form method="dialog"><button class="close" value="cancel" aria-label="Close">×</button><h2 id="resetTitle">Reset the bed calibration?</h2><p>This clears the saved bed fit and current layout check. You’ll return to linking reference bricks on the current depth capture, or to capture if a frame is needed.</p><div class="actions"><button value="cancel" autofocus>Keep calibration</button><button type="button" class="danger" id="confirmReset">Reset and recalibrate</button></div><p id="resetMessage" role="status" hidden></p></form>
+    <form method="dialog"><button class="close" value="cancel" aria-label="Close">×</button><h2 id="resetTitle">Reset the bed calibration?</h2><p id="resetDescription"></p><div class="actions"><button value="cancel" autofocus>Cancel</button><button type="button" class="danger" id="confirmReset">Reset and recalibrate</button></div><p id="resetMessage" role="status" hidden></p></form>
   </dialog>
   <dialog id="slotDialog" aria-labelledby="slotTitle">
     <form method="dialog"><button class="close" aria-label="Close">×</button><h2 id="slotTitle">Slot details</h2><dl id="slotDetails"></dl><button>Close details</button></form>

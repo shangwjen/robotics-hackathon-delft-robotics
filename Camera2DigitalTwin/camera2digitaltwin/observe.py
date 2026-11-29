@@ -13,6 +13,11 @@ from .preview import color_depth, draw_registered_rgb, draw_rgb_plan, rgb_image
 from .rgb_geometry import fit_rgb_bed_projection, load_rgb_geometry, map_plane, rgb_marker_outline
 
 
+# Leave 10 mm for depth noise and small errors in the fitted bed height.
+MIN_BED_TOLERANCE_M = 0.030
+SLOT_EDGE_MARGIN_M = 0.012
+
+
 def frameshape(frame):
     xyz = np.asarray(frame["xyz"], dtype=np.float64)
     if xyz.ndim != 3 or xyz.shape[-1] != 3 or min(xyz.shape[:2]) < 2:
@@ -39,10 +44,9 @@ def gray_preview(amplitude):
 
 def measure_slot(points, slot, tolerance):
     x0, y0, x1, y1 = slot["bounds_m"]
-    # Sample the footprint interior; depth measurements near a brick edge often mix two surfaces.
-    inset = 0.007
-    lower = np.array([x0 + inset, y0 + inset])
-    upper = np.array([x1 - inset, y1 - inset])
+    # Joints and mixed depth returns at a brick edge should not decide whether its slot is filled.
+    lower = np.array([x0 + SLOT_EDGE_MARGIN_M, y0 + SLOT_EDGE_MARGIN_M])
+    upper = np.array([x1 - SLOT_EDGE_MARGIN_M, y1 - SLOT_EDGE_MARGIN_M])
     xy = points[:, :2]
     selected = ((xy >= lower) & (xy < upper)).all(axis=1)
     size = upper - lower
@@ -52,24 +56,31 @@ def measure_slot(points, slot, tolerance):
     total = int(bins.prod())
     z = points[selected, 2]
     count = np.bincount(cell_id, minlength=total)
+    bed_tolerance = max(tolerance, MIN_BED_TOLERANCE_M)
     near_top = np.abs(z - slot["height_m"]) <= tolerance
     top = np.bincount(cell_id[near_top], minlength=total)
-    bed = np.bincount(cell_id[np.abs(z) <= tolerance], minlength=total)
-    other = np.bincount(cell_id[(z > tolerance) & ~near_top], minlength=total)
+    bed = np.bincount(cell_id[np.abs(z) <= bed_tolerance], minlength=total)
     occupied = count > 0
     raised = occupied & (top >= count * 0.7)
     clear = occupied & (bed >= count * 0.7)
-    off_height = occupied & (other >= count * 0.7)
     covered, raised_share, clear_share = (float(mask.mean()) for mask in (occupied, raised, clear))
+    clear_grid = clear.reshape(bins[1], bins[0])
+    # A sparse but distributed view of the bedding can still verify an empty slot.
+    sparse_clear = (clear_share >= 0.55 and not raised.any()
+                    and clear_grid.any(axis=0).all() and clear_grid.any(axis=1).all())
     if raised_share >= 0.7 and raised_share >= 0.88 * covered:
         state = "placed"
-    elif clear_share >= 0.7 and clear_share >= 0.88 * covered:
+    elif (clear_share >= 0.7 or sparse_clear) and clear_share >= 0.88 * covered:
         state = "empty"
     else:
         state = "unknown" if covered < 0.55 else "review"
-    return {"id": slot["id"], "state": state, "coverage": round(covered, 2),
-            "top_support": round(raised_share, 2), "bed_support": round(clear_share, 2),
-            "off_height_support": round(float(off_height.mean()), 2)}
+    result = {"id": slot["id"], "state": state, "coverage": round(covered, 2),
+              "top_support": round(raised_share, 2), "bed_support": round(clear_share, 2)}
+    if state == "unknown":
+        result["reason"] = "Too little of the slot has usable depth."
+    elif state == "review":
+        result["reason"] = "Depth did not confirm a brick top or clear bedding across the slot."
+    return result
 
 
 class Analyzer:

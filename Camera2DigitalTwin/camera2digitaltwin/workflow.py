@@ -140,6 +140,7 @@ class CaptureWorkflow:
         self.scheduler = SlotScheduler(plan)
         self.capture = None
         self.calibration = None
+        self.last_capture_id = 0
 
     def _new_capture(self, frame):
         if frame is None or "xyz" not in frame:
@@ -147,8 +148,8 @@ class CaptureWorkflow:
         frame = {key: value.copy() if isinstance(value, np.ndarray) else value for key, value in frame.items()}
         detector = Analyzer(self.plan, self.settings, 1)
         report, previews = detector.analyze(frame, preview_only=True)
-        capture_id = self.capture.id + 1 if self.capture else 1
-        return Capture(capture_id, datetime.now(timezone.utc).isoformat(), frame, previews, report,
+        self.last_capture_id += 1
+        return Capture(self.last_capture_id, datetime.now(timezone.utc).isoformat(), frame, previews, report,
                        rgb_corners=detector.rgb_anchor.corners if detector.rgb_anchor is not None else None)
 
     def freeze(self, frame):
@@ -373,6 +374,10 @@ class CaptureWorkflow:
             capture.revision += 1
             capture.encoded = {}
         self.calibration = None
+
+    def reset_session(self):
+        self.scheduler.reset()
+        self.capture = self.calibration = None
 
     def summary(self):
         return {"capture": self.capture.summary() if self.capture else None,

@@ -6,6 +6,7 @@ COPY Camera2DigitalTwin/requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY Camera2DigitalTwin/camera2digitaltwin ./camera2digitaltwin
 COPY Camera2DigitalTwin/web ./web
+COPY work/team-branding/delft-robotics-full.png work/team-branding/delft-robotics-bricks.svg /repo/work/team-branding/
 COPY Camera2DigitalTwin/config.json ./
 COPY Camera2DigitalTwin/tests ./tests
 COPY husky-gofa/config/brick_layout.yaml /repo/husky-gofa/config/

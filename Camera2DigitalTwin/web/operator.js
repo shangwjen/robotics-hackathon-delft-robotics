@@ -12,7 +12,7 @@ const labels = {
   placed: ["Placed", "good"], empty: ["Empty", "idle"], unchecked: ["Unchecked", "idle"],
   next_up: ["Next up", "next"], in_transit: ["In transit", "active"],
   review: ["Needs review", "review"], unknown: ["Needs review", "review"],
-  blocked: ["Blocked", "alert"], misplaced: ["Misplaced", "alert"],
+  blocked: ["Overlapping brick", "alert"], misplaced: ["Misplaced", "alert"],
 };
 
 let plan, status = {}, step = 0, selected = "", cursor = [0.5, 0.5];
@@ -88,12 +88,12 @@ async function json(path, options = {}) {
   return body;
 }
 
-async function action(path, body, waiting, onSuccess, dialog = false) {
+async function action(path, body, waiting, onSuccess, messageId) {
   if (busy) return;
   busy = true;
   generation += 1;
-  const dialogMessage = byId("resetMessage");
-  if (dialog) {
+  const dialogMessage = messageId && byId(messageId);
+  if (dialogMessage) {
     dialogMessage.textContent = waiting;
     dialogMessage.hidden = false;
   } else setNotice(waiting);
@@ -103,7 +103,7 @@ async function action(path, body, waiting, onSuccess, dialog = false) {
     updateStatus({...status, workflow: updated});
     onSuccess?.();
   } catch (error) {
-    if (dialog) dialogMessage.textContent = error.message;
+    if (dialogMessage) dialogMessage.textContent = error.message;
     else setNotice(error.message, "alert");
   } finally {
     busy = false;
@@ -246,6 +246,7 @@ function renderCalibration() {
   }
   byId("resetCalibration").hidden = !calibration;
   byId("resetCalibration").disabled = busy;
+  byId("fullReset").disabled = busy || !(calibration || capture());
   for (const button of resetDialog.querySelectorAll("button")) button.disabled = busy;
   byId("captureReferences").disabled = byId("recapture").disabled = busy || !status.can_capture;
   byId("applyFit").disabled = busy || !hasDepth() || !refs.size;
@@ -299,6 +300,8 @@ function renderSlot() {
     ["Bottom center XYZ", `${mm([(x + x1) / 2, (y + y1) / 2, 0])} mm · ${plan.frame_id}`],
     ["Yaw / pitch / roll", `${slot.yaw_deg ?? 0}° / ${slot.pitch_deg ?? 0}° / ${slot.roll_deg ?? 0}°`]];
   if (observed?.coverage != null) fields.push(["Depth coverage", `${Math.round(observed.coverage * 100)}%`]);
+  if (observed?.bed_support != null) fields.push(["Bedding support", `${Math.round(observed.bed_support * 100)}%`]);
+  if (observed?.top_support != null) fields.push(["Brick-height support", `${Math.round(observed.top_support * 100)}%`]);
   if (observed?.reason) fields.push(["Depth note", observed.reason]);
   const details = byId("slotDetails"), key = JSON.stringify(fields);
   if (details.dataset.key !== key) {
@@ -352,7 +355,8 @@ function renderOverview() {
   }
   const order = plan?.placement_sequence || [];
   const states = order.map(id => {
-    const observed = actual.get(id) || "unchecked", state = scheduled.get(id)?.status;
+    const state = scheduled.get(id)?.status;
+    const observed = actual.get(id) || "unchecked";
     const sequenceState = state === "next_up" || state === "in_transit" ? state : observed;
     return [id, observed, sequenceState];
   });
@@ -415,15 +419,28 @@ referenceImage.onkeydown = event => {
 byId("applyFit").onclick = () => action(`/api/capture/${capture().id}/calibrate`,
   {references: [...refs].map(([slot_id, point]) => ({slot_id, point}))}, "Fitting the bed…",
   () => { changeStep(3); setNotice("Calibration saved.", "good"); });
-byId("resetCalibration").onclick = () => {
+function openReset(full) {
+  resetDialog.dataset.full = String(full);
+  setText("resetTitle", full ? "Reset the entire calibration session?" : "Reset the bed calibration?");
+  setText("resetDescription", full
+    ? "This clears the bed fit, frozen capture, linked references, and schedule. Start again with a new depth capture."
+    : "This clears the bed fit and current layout check. You can link references on the current capture.");
+  setText("confirmReset", full ? "Reset entire session" : "Reset and recalibrate");
   byId("resetMessage").hidden = true;
   resetDialog.showModal();
+}
+byId("resetCalibration").onclick = () => openReset(false);
+byId("fullReset").onclick = () => openReset(true);
+byId("confirmReset").onclick = () => {
+  const full = resetDialog.dataset.full === "true";
+  return action(full ? "/api/calibration/reset-all" : "/api/calibration/reset", {}, "Clearing calibration…", () => {
+    resetDialog.close();
+    if (full) liveOverview = false;
+    changeStep(full ? 0 : hasDepth() ? 2 : 1);
+    setNotice(full ? "Session cleared. Prepare the bed and capture a new frame."
+      : "Calibration cleared. Link reference bricks to fit the bed again.", "review");
+  }, "resetMessage");
 };
-byId("confirmReset").onclick = () => action("/api/calibration/reset", {}, "Clearing the saved fit…", () => {
-  resetDialog.close();
-  changeStep(hasDepth() ? 2 : 1);
-  setNotice("Calibration cleared. Link reference bricks to fit the bed again.", "review");
-}, true);
 resetDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
 resetDialog.querySelector("form").onsubmit = event => { if (busy) event.preventDefault(); };
 slotDialog.addEventListener("click", event => { if (event.target === slotDialog) slotDialog.close(); });
