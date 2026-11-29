@@ -9,6 +9,7 @@
 #   ./run.sh watch          the same, refreshing every second (Ctrl+C to quit)
 #   ./run.sh real <IP>      connect to the real robot (default 192.168.137.100)
 #   ./run.sh gui [IP]       control panel with live log at http://localhost:8080 (sim or real robot)
+#   ./run.sh motion-gui [IP] motion panel: connect, MoveIt, pick/place pattern, 3D, logs at http://localhost:8081
 #   ./run.sh shell          open a terminal inside the container
 #   ./run.sh stop           stop everything
 set -e
@@ -21,7 +22,7 @@ ROS_ENV='source /opt/ros/jazzy/setup.bash; source /opt/dsr_ws/install/setup.bash
 GUI_BIND=0.0.0.0
 # `./run.sh gui` with no IP is for the simulator, so it keeps the normal network (it must reach
 # the "emulator" container and must not restart a running ./run.sh brick).
-if [ "$(uname)" = Linux ] && { [ "$1" = real ] || { [ "$1" = gui ] && [ -n "$2" ]; }; }; then
+if [ "$(uname)" = Linux ] && { [ "$1" = real ] || { { [ "$1" = gui ] || [ "$1" = motion-gui ]; } && [ -n "$2" ]; }; }; then
   export COMPOSE_FILE=docker-compose.yml:docker-compose.linux.yml
   GUI_BIND=127.0.0.1   # host network: keep the panel private to this laptop
 fi
@@ -160,6 +161,26 @@ case "${1:-}" in
     (sleep 3; browse "http://localhost:8080") &
     in_ros python3 /ros2_ws/tools/robot_gui/robot_gui.py --bind "$GUI_BIND" --host "$HOST" "${@:3}"
     ;;
+  motion-gui)
+    # [Added by Claude, 2026-11-29] Motion panel: runs brick_pattern.main() with points from the browser and
+    # saves every run's log to ros2_ws/gui_logs/motion/. Connect and Start MoveIt are buttons in the page.
+    # With an IP on Linux the container uses the laptop's network (docker-compose.linux.yml), needed for the
+    # real robot; that recreates a container started without it (stops a driver running in it).
+    docker compose up -d ros
+    MBIND=0.0.0.0
+    if [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' m1013-ros 2>/dev/null)" = host ]; then
+      MBIND=127.0.0.1   # host network (Linux, real robot): keep the panel private to this laptop
+    elif ! docker compose port ros 8081 >/dev/null 2>&1; then
+      echo "Port 8081 is not open on the ros container (created before the motion panel existed)."
+      echo "Run 'docker compose up -d --force-recreate ros' once (stops a driver running in it), then retry."
+      exit 1
+    fi
+    MHOST=()
+    [ -n "$2" ] && MHOST=(--host "$2")
+    echo "Motion panel: http://localhost:8081   (Ctrl+C here to quit; logs go to ros2_ws/gui_logs/motion/)"
+    (sleep 3; browse "http://localhost:8081") &
+    in_ros python3 /ros2_ws/tools/motion_gui/motion_gui.py --bind "$MBIND" "${MHOST[@]}" "${@:3}"
+    ;;
   shell)
     docker compose up -d ros
     in_ros bash
@@ -171,6 +192,6 @@ case "${1:-}" in
     docker compose --profile sim down
     ;;
   *)
-    sed -n 2,13p "$0"
+    sed -n 2,14p "$0"
     ;;
 esac

@@ -12,6 +12,7 @@ services:
     ports:
       - "127.0.0.1:6080:6080"   # browser desktop: http://localhost:6080/vnc.html
       - "127.0.0.1:8080:8080"   # control panel (./run.sh gui): http://localhost:8080
+      - "127.0.0.1:8081:8081"   # motion panel (./run.sh motion-gui): http://localhost:8081  [Added by Claude, 2026-11-29]
     volumes:
       - ./ros2_ws:/ros2_ws      # your own ROS 2 packages live here (on your Mac)
     shm_size: 2gb
