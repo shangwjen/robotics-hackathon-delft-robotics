@@ -2,7 +2,7 @@
 """Brick pattern: for every point, move above it, slowly down until contact (at most the max descent),
 then straight back up the same distance before moving on to the next point.
 Every point is reached in its own tool orientation. Travel uses OMPL with a maximum flange height
-check and replans rejected paths. Tilt and arm-posture checks are disabled.
+and end-posture check, and replans rejected paths. The optional descent-posture check is disabled.
 Edit the SETTINGS below; everything else is in robot_config.py and robot_motion.py.
 
     ros2 run m1013_brick brick_pattern.py
@@ -31,6 +31,7 @@ PATTERN = [
 ]
 REPEAT = 1                  # how many times to run the whole PATTERN
 KEEP_TOOL_LEVEL = False     # True: check planned travel waypoints for tilt and height before execution
+IK_GOAL_SEARCH_POINTS = {4} # 1-based pattern points: search for an acceptable IK joint goal first
 STOP_IF_NO_CONTACT = False  # True: stop the pattern when a descent touches nothing (after lifting back up)
 # ========================================================
 
@@ -60,12 +61,13 @@ def main():
         total = len(PATTERN) * REPEAT
         step = 0
         for _ in range(REPEAT):
-            for above_mm, direction, max_descent_mm in PATTERN:
+            for point, (above_mm, direction, max_descent_mm) in enumerate(PATTERN, 1):
                 step += 1
                 result = robot.touch_down(above_mm, direction, max_descent_mm,
                                           label=f'step {step}/{total}', flange_target=True,
                                           keep_level=KEEP_TOOL_LEVEL, lift_back=True,
-                                          check_posture=CHECK_ARM_ABOVE_FLANGE, max_z_mm=PATH_MAX_Z_MM)
+                                          check_posture=CHECK_ARM_ABOVE_FLANGE, max_z_mm=PATH_MAX_Z_MM,
+                                          search_joint_goal=point in IK_GOAL_SEARCH_POINTS)
                 if result is None or (result is False and STOP_IF_NO_CONTACT):
                     robot.log.error(f'Step {step}/{total} failed; stopping the pattern.')
                     return 1

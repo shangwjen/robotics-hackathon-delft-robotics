@@ -12,15 +12,17 @@ Needs the robot driver (sim or real) and MoveIt running:
 Settings live in robot_config.py.
 """
 import math
+import random
 import time
 
 import rclpy
 from rclpy.action import ActionClient
 from geometry_msgs.msg import Pose
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
-from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, Constraints, MoveItErrorCodes,
+from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, Constraints, JointConstraint, MoveItErrorCodes,
                              OrientationConstraint, PlanningScene, PositionConstraint)
 from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetPositionIK
+from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.srv import GetParameters
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
@@ -32,7 +34,7 @@ from robot_config import (ACCELERATION_SCALING, ARM_ABOVE_FLANGE_TOL_MM, ARRIVAL
                           DESCENT_CHECK_STEP_MM,
                           DESCENT_MAX_JOINT_STEP_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
                           DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
-                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_HEIGHT_TOL_MM, PATH_MAX_Z_MM,
+                          GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, IK_GOAL_SEARCH_ATTEMPTS, NS, PATH_HEIGHT_TOL_MM, PATH_MAX_Z_MM,
                           PATH_PLANNING_ATTEMPTS, PATH_TILT_PREFERRED_DEG, PATH_TILT_TOL_DEG,
                           PLANNING_TIME_S, SIM_BRICK_TOP_MM, SIM_BRICK_X_MM, SIM_BRICK_Y_MM, TOOL_BOX_MM,
                           TOOL_LENGTH_MM, TOOL_NAME_EMPTY, TOOL_NAME_WITH_BRICK, TOOL_ROLL_DEG, VACUUM_DELAY_S,
@@ -588,14 +590,130 @@ class Robot:
         if not jt.points:
             self.log.error('MoveIt returned an empty trajectory.')
             return None
-        zs = self._joint_heights_mm(jt.joint_names, jt.points[-1].positions)
-        if zs is None or not all(math.isfinite(z) for z in zs):
+        return self._joint_goal_posture_ok(jt.joint_names, jt.points[-1].positions)
+
+    def _joint_goal_posture_ok(self, joint_names, positions, where='Plan ends'):
+        zs = self._joint_heights_mm(joint_names, positions)
+        if zs is None:
+            return None
+        if not all(math.isfinite(z) for z in zs):
+            self.log.error('Forward kinematics returned non-finite joint heights; not moving.')
             return None
         heights = ', '.join(f'joint {i} z = {z:.0f}' for i, z in zip((3, 4, 5, 6), zs))
         low = [f'joint {i}' for i, z in zip((3, 4, 5), zs[:-1]) if z < zs[-1] - ARM_ABOVE_FLANGE_TOL_MM]
         if low:
-            self.log.warning(f'Plan ends with {" and ".join(low)} below joint 6 ({heights} mm); '
+            self.log.warning(f'{where} with {" and ".join(low)} below joint 6 ({heights} mm; '
+                             f'tolerance {ARM_ABOVE_FLANGE_TOL_MM:g} mm); '
                              'rejecting this plan.')
+            return False
+        return True
+
+    def _ik_search_seeds(self):
+        """Current joint state followed by random seeds inside the running MoveIt's joint limits."""
+        names = [f'joint_{i}' for i in range(1, 7)]
+        msgs = []
+        sub = self.node.create_subscription(JointState, f'{NS}/joint_states', msgs.append, 10)
+        try:
+            for _ in range(50):
+                if msgs:
+                    break
+                rclpy.spin_once(self.node, timeout_sec=0.1)
+        finally:
+            self.node.destroy_subscription(sub)
+        if not msgs or not self._params.wait_for_service(timeout_sec=5.0):
+            self.log.error('Cannot read joint states or MoveIt joint limits for the IK search; not moving.')
+            return None
+        js = msgs[-1]
+        current = dict(zip(js.name, js.position))
+        if any(n not in current or not math.isfinite(current[n]) for n in names):
+            self.log.error('Current joint state is incomplete or invalid; cannot search IK goals.')
+            return None
+        keys = [f'robot_description_planning.joint_limits.{n}.{b}_position'
+                for n in names for b in ('min', 'max')]
+        res = self._wait(self._params.call_async(GetParameters.Request(names=keys)), 5.0)
+        if res is None or len(res.values) != len(keys) \
+                or any(v.type != ParameterType.PARAMETER_DOUBLE for v in res.values):
+            self.log.error('Cannot read all MoveIt position limits for the IK search; not moving.')
+            return None
+        vals = [v.double_value for v in res.values]
+        limits = list(zip(vals[::2], vals[1::2]))
+        if any(not math.isfinite(lo) or not math.isfinite(hi) or lo >= hi for lo, hi in limits):
+            self.log.error('Invalid MoveIt position limits; cannot search IK goals.')
+            return None
+        if any(not lo <= current[n] <= hi for n, (lo, hi) in zip(names, limits)):
+            self.log.error('Current joints are outside MoveIt position limits; cannot search IK goals.')
+            return None
+        if IK_GOAL_SEARCH_ATTEMPTS < 1:
+            self.log.error('IK_GOAL_SEARCH_ATTEMPTS must be at least 1; not moving.')
+            return None
+        rng = random.Random()
+        seeds = [[current[n] for n in names]]
+        seeds.extend([[rng.uniform(lo, hi) for lo, hi in limits] for _ in range(IK_GOAL_SEARCH_ATTEMPTS - 1)])
+        return names, limits, seeds
+
+    def _ik_joint_goal(self, names, limits, seed, flange_m, orientation):
+        """Return (status, joint positions); status is 'ok', 'retry', or 'error'."""
+        req = GetPositionIK.Request()
+        ik = req.ik_request
+        ik.group_name = GROUP
+        ik.ik_link_name = FLANGE_LINK
+        ik.avoid_collisions = True
+        ik.timeout.sec = 1
+        ik.robot_state.is_diff = True
+        ik.robot_state.joint_state.name = list(names)
+        ik.robot_state.joint_state.position = list(seed)
+        ik.pose_stamped.header.frame_id = BASE_FRAME
+        p = ik.pose_stamped.pose
+        p.position.x, p.position.y, p.position.z = flange_m
+        p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = orientation
+        res = self._call(self._ik, req, timeout=5.0)
+        if res is None:
+            self.log.error('IK request timed out; not moving.')
+            return 'error', None
+        if res.error_code.val in (MoveItErrorCodes.NO_IK_SOLUTION, MoveItErrorCodes.TIMED_OUT):
+            self.log.info(f'IK returned {_error_name(res.error_code.val)} for this seed; trying another.')
+            return 'retry', None
+        if res.error_code.val != MoveItErrorCodes.SUCCESS:
+            self.log.error(f'IK search failed: {_error_name(res.error_code.val)}; not moving.')
+            return 'error', None
+        by_name = dict(zip(res.solution.joint_state.name, res.solution.joint_state.position))
+        if any(n not in by_name or not math.isfinite(by_name[n]) for n in names):
+            self.log.error('IK returned an incomplete or invalid joint state; not moving.')
+            return 'error', None
+        positions = [by_name[n] for n in names]
+        if any(not lo <= q <= hi for q, (lo, hi) in zip(positions, limits)):
+            self.log.warning('IK solution is outside MoveIt joint limits; trying another seed.')
+            return 'retry', None
+        posture_ok = self._joint_goal_posture_ok(names, positions, where='IK solution ends')
+        if posture_ok is None:
+            return 'error', None
+        return ('ok', positions) if posture_ok else ('retry', None)
+
+    def _trajectory_reaches_pose(self, trajectory, flange_m, orientation):
+        """Check the joint-goal trajectory still ends at the requested pose."""
+        jt = trajectory.joint_trajectory
+        if not jt.points or not self._fk.wait_for_service(timeout_sec=5.0):
+            self.log.error('Cannot check the joint-goal trajectory endpoint; not moving.')
+            return None
+        req = GetPositionFK.Request(fk_link_names=[FLANGE_LINK])
+        req.header.frame_id = BASE_FRAME
+        req.robot_state.joint_state.name = list(jt.joint_names)
+        req.robot_state.joint_state.position = list(jt.points[-1].positions)
+        res = self._call(self._fk, req, timeout=5.0)
+        if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
+            self.log.error('Forward kinematics failed for the joint-goal endpoint; not moving.')
+            return None
+        p = res.pose_stamped[0].pose
+        xyz = (p.position.x, p.position.y, p.position.z)
+        q = (p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
+        if not all(math.isfinite(v) for v in (*xyz, *q)) or abs(sum(v * v for v in q) - 1.0) > 0.001:
+            self.log.error('Forward kinematics returned an invalid endpoint pose; not moving.')
+            return None
+        distance = math.dist(xyz, flange_m)
+        angle = _angle_between_deg(_rot_q(q), _rot_q(orientation))
+        if distance > 0.001 or angle > math.degrees(0.01):
+            self.log.warning(f'Joint-goal endpoint differs from target by {distance * 1000:.2f} mm and '
+                             f'{angle:.2f} deg; trying another seed.')
             return False
         return True
 
@@ -666,7 +784,7 @@ class Robot:
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
                 velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None,
                 check_posture=False, descent_mm=0.0, max_z_mm=PATH_MAX_Z_MM,
-                check_end_posture=CHECK_END_POSTURE):
+                check_end_posture=CHECK_END_POSTURE, search_joint_goal=False):
         """MoveIt: move the cup (or flange if flange_target) to [x, y, z] with the tool looking `direction`
         ('+x', '-x', '+y', '-y' or 'down'), turned roll_deg about its own axis (joint 6),
         without the robot hitting itself or the tool box. Returns True when arrived.
@@ -678,7 +796,8 @@ class Robot:
         max_z_mm: absolute flange ceiling (default PATH_MAX_Z_MM; None disables); a plan with any waypoint
         above it is rejected and replanned, up to PATH_PLANNING_ATTEMPTS times.
         check_end_posture: a plan whose last waypoint has joint 3, 4 or 5 below joint 6 is rejected and
-        replanned the same way (default CHECK_END_POSTURE)."""
+        replanned the same way (default CHECK_END_POSTURE).
+        search_joint_goal: use collision-checked IK seeds to find an acceptable end posture before planning."""
         if direction not in TOOL_DIRECTIONS:
             raise ValueError(f'direction must be one of {list(TOOL_DIRECTIONS)}, not {direction!r}')
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
@@ -725,6 +844,14 @@ class Robot:
         if not self._tool_attached:
             self._attach_tool_box()
             self._tool_attached = True
+        if search_joint_goal:
+            if not self._ik.wait_for_service(timeout_sec=5.0):
+                self.log.error(f'{NS}/compute_ik not available; cannot search joint goals.')
+                return False
+            search = self._ik_search_seeds()
+            if search is None:
+                return False
+            ik_names, ik_limits, ik_seeds = search
 
         goal = MoveGroup.Goal()
         req = goal.request
@@ -736,9 +863,9 @@ class Robot:
         req.allowed_planning_time = PLANNING_TIME_S
         req.max_velocity_scaling_factor = velocity_scaling
         req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        goal.planning_options.plan_only = (level_ref is not None or check_posture or max_z_mm is not None
-                                           or check_end_posture)
-        replan = max_z_mm is not None or check_end_posture
+        goal.planning_options.plan_only = (search_joint_goal or level_ref is not None or check_posture
+                                           or max_z_mm is not None or check_end_posture)
+        replan = search_joint_goal or max_z_mm is not None or check_end_posture
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
@@ -746,13 +873,25 @@ class Robot:
         target_name = 'flange' if flange_target else 'cup'
         self.log.info(f'Moving to {label}: {target_name} at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
                       f'roll {roll_deg:+.0f} deg' + (', tool kept level (only turns about Z)' if level_ref else ''))
-        attempts = PATH_PLANNING_ATTEMPTS if replan else 1
+        attempts = IK_GOAL_SEARCH_ATTEMPTS if search_joint_goal else PATH_PLANNING_ATTEMPTS if replan else 1
         # Soft tilt preference (no hard limit): absolute tilt of every waypoint from the level target
         # orientation, ignoring turns about global Z. Tilt already present at the start is not excused.
         prefer_level = max_z_mm is not None and level_ref is None
         best = None   # ((max tilt, mean tilt) deg, trajectory): flattest plan under the ceiling so far
         chosen = None
         for attempt in range(1, attempts + 1):
+            if search_joint_goal:
+                self.log.info(f'IK joint-goal search attempt {attempt}/{attempts}.')
+                status, positions = self._ik_joint_goal(ik_names, ik_limits, ik_seeds[attempt - 1],
+                                                        flange_m, orientation)
+                if status == 'error':
+                    return False
+                if status == 'retry':
+                    continue
+                req.goal_constraints = [Constraints(joint_constraints=[
+                    JointConstraint(joint_name=name, position=position, tolerance_above=0.0001,
+                                    tolerance_below=0.0001, weight=1.0)
+                    for name, position in zip(ik_names, positions)])]
             if max_z_mm is not None:
                 self.log.info(f'Planning attempt {attempt}/{attempts}: flange ceiling {max_z_mm:g} mm.')
             handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
@@ -766,16 +905,26 @@ class Robot:
                 return False
             code = result.result.error_code.val
             if code != MoveItErrorCodes.SUCCESS:
+                retry_codes = (MoveItErrorCodes.PLANNING_FAILED, MoveItErrorCodes.TIMED_OUT,
+                               MoveItErrorCodes.GOAL_IN_COLLISION) if search_joint_goal else (
+                                   MoveItErrorCodes.PLANNING_FAILED,)
+                if replan and code in retry_codes:
+                    self.log.warning(f'MoveIt failed: {_error_name(code)}; trying another planning attempt.')
+                    continue
                 self.log.error(f'MoveIt failed: {_error_name(code)}. '
                                'See the terminal running MoveIt (move_group) for details.')
-                if replan and code == MoveItErrorCodes.PLANNING_FAILED:
-                    continue
                 return False
             if not goal.planning_options.plan_only:
                 chosen = True   # MoveIt already executed the move
                 break
             traj = result.result.planned_trajectory
-            if check_end_posture:
+            if search_joint_goal:
+                pose_ok = self._trajectory_reaches_pose(traj, flange_m, orientation)
+                if pose_ok is None:
+                    return False
+                if not pose_ok:
+                    continue
+            if check_end_posture or search_joint_goal:
                 end_ok = self._end_posture_ok(traj)
                 if end_ok is None:
                     return False
@@ -959,7 +1108,8 @@ class Robot:
         return True
 
     def touch_down(self, above_mm, direction, max_descent_mm, roll_deg=TOOL_ROLL_DEG, label='B',
-                   flange_target=False, keep_level=False, lift_back=False, check_posture=False, max_z_mm=PATH_MAX_Z_MM):
+                   flange_target=False, keep_level=False, lift_back=False, check_posture=False, max_z_mm=PATH_MAX_Z_MM,
+                   search_joint_goal=False):
         """Go above a brick with MoveIt, then slowly down until contact (at most max_descent_mm).
         above_mm is a cup position by default, or a flange position if flange_target is True.
         max_descent_mm <= 0 only does the MoveIt move.
@@ -969,13 +1119,14 @@ class Robot:
         check_posture: refuse the point if joints 3-5 would be below the flange there or at the bottom
         of the descent (see move_to).
         max_z_mm: height-only travel ceiling, with replanning before any execution (see move_to).
+        search_joint_goal: search IK seeds for an acceptable end posture before planning (see move_to).
         lift_back: after the descent (contact or not) go straight up the same distance it went down.
         Returns True on contact (or no descent asked), False if no contact was found, None on an error."""
         level_ref = self._level_ref if keep_level else None
         if not self.move_to(above_mm, direction, roll_deg, label=f'{label} (above the brick)',
                             flange_target=flange_target, level_ref=level_ref,
                             check_posture=check_posture, descent_mm=max(max_descent_mm, 0.0),
-                            max_z_mm=max_z_mm):
+                            max_z_mm=max_z_mm, search_joint_goal=search_joint_goal):
             return None
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
         if keep_level and self._level_ref is None:

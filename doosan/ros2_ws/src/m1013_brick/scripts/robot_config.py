@@ -46,6 +46,9 @@ CHECK_ARM_ABOVE_FLANGE = False
 # joint 6 (link_6 origin), within ARM_ABOVE_FLANGE_TOL_MM. A plan that fails is rejected and the next
 # one is requested (counts towards PATH_PLANNING_ATTEMPTS); it never executes. Joint centres only.
 CHECK_END_POSTURE = True
+# For pattern points using joint-goal search, try this many IK seeds and planning requests at most.
+# An IK solution must pass the same end-posture check before it is sent to the planner.
+IK_GOAL_SEARCH_ATTEMPTS = 20
 # With the tool horizontal, joints 4, 5 and 6 are at the same height by geometry; this absorbs rounding.
 ARM_ABOVE_FLANGE_TOL_MM = 2.0
 # Descent prediction: IK every this many mm down, each seeded with the previous step. If any joint
