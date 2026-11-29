@@ -45,6 +45,7 @@ def robot():
     robot.robot_ok = Mock(return_value=True)
     robot.at_target = Mock(return_value=True)
     robot._call = Mock(return_value=SimpleNamespace(success=True))
+    robot._end_posture_ok = Mock(return_value=True)   # tested on its own below
     return robot
 
 
@@ -152,7 +153,8 @@ def test_unrestricted_move_skips_optional_path_checks(robot):
     robot._wait = Mock(side_effect=[SimpleNamespace(accepted=True, get_result_async=Mock()), result])
     robot._path_stays_level = Mock()
     robot._posture_ok = Mock()
-    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=None)
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=None,
+                         check_end_posture=False)
     goal = robot._move.send_goal_async.call_args.args[0]
     assert goal.request.pipeline_id == 'ompl'
     assert not goal.request.path_constraints.orientation_constraints
@@ -266,6 +268,54 @@ def test_ceiling_applies_by_default_to_every_caller(robot):
     robot.move_to = Mock(return_value=False)
     robot.touch_down([0, 0, 400], '-x', 50.0)
     assert robot.move_to.call_args.kwargs['max_z_mm'] == motion.PATH_MAX_Z_MM
+
+
+def _end_heights_reply(*z_mm):
+    poses = [SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(z=z / 1000.0))) for z in z_mm]
+    return SimpleNamespace(error_code=SimpleNamespace(val=MoveItErrorCodes.SUCCESS), pose_stamped=poses)
+
+
+@pytest.mark.parametrize('joint_z_mm, ok', [
+    ((760.0, 400.0, 400.0), True),     # tool horizontal: joints 4 and 5 level with joint 6
+    ((760.0, 398.5, 398.5), True),     # within the rounding margin
+    ((760.0, 300.0, 380.0), False),    # joint 4 below joint 6
+    ((390.0, 500.0, 500.0), False),    # joint 3 below joint 6
+])
+def test_end_posture_uses_the_last_waypoint(robot, joint_z_mm, ok):
+    del robot._end_posture_ok
+    robot._fk = Mock()
+    robot._fk.wait_for_service.return_value = True
+    trajectory = _trajectory(3)
+    trajectory.joint_trajectory.points[-1].positions = [0.1] * 6
+    robot._call = Mock(return_value=_end_heights_reply(*joint_z_mm, 400.0))
+    assert robot._end_posture_ok(trajectory) is ok
+    robot._call.assert_called_once()
+    assert list(robot._call.call_args.args[1].robot_state.joint_state.position) == [0.1] * 6
+
+
+def test_bad_end_posture_replans_and_executes_only_the_good_plan(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    robot._end_posture_ok = Mock(side_effect=[False, True])
+    robot._call = Mock(return_value=_fk_reply(REF))
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True)
+    assert robot._move.send_goal_async.call_count == 2
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_end_posture_never_satisfied_means_no_motion(robot):
+    _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    robot._end_posture_ok = Mock(return_value=False)
+    with patch.object(motion, 'PATH_PLANNING_ATTEMPTS', 2):
+        assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True)
+    robot._execute_trajectory.assert_not_called()
+
+
+def test_end_posture_check_failure_aborts_without_retrying(robot):
+    _height_limited_move(robot, [MoveItErrorCodes.SUCCESS])
+    robot._end_posture_ok = Mock(return_value=None)
+    assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True)
+    robot._move.send_goal_async.assert_called_once()
+    robot._execute_trajectory.assert_not_called()
 
 
 def test_target_above_ceiling_is_rejected_before_planning(robot):
@@ -395,7 +445,8 @@ def test_carrying_move_checks_path_before_execution(robot, path_ok):
     robot._path_stays_level = Mock(return_value=path_ok)
     robot._execute_trajectory = Mock(return_value=True)
 
-    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, level_ref=REF, max_z_mm=None) is path_ok
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, level_ref=REF, max_z_mm=None,
+                         check_end_posture=False) is path_ok
     robot._path_stays_level.assert_called_once_with(
         trajectory, REF, (400.0 - motion.PATH_HEIGHT_TOL_MM, motion.PATH_MAX_Z_MM))
     if path_ok:

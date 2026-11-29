@@ -42,6 +42,10 @@ PATH_TILT_PREFERRED_DEG = 10.0
 # (predicted with IK, see below). Heuristic on joint centres only: not the link casings, not the
 # brick/tool, not the table (which MoveIt does not know), and not a controller safety limit.
 CHECK_ARM_ABOVE_FLANGE = False
+# End of every planned MoveIt trajectory: joints 3, 4 and 5 (link_3..link_5 origins) may not be below
+# joint 6 (link_6 origin), within ARM_ABOVE_FLANGE_TOL_MM. A plan that fails is rejected and the next
+# one is requested (counts towards PATH_PLANNING_ATTEMPTS); it never executes. Joint centres only.
+CHECK_END_POSTURE = True
 # With the tool horizontal, joints 4, 5 and 6 are at the same height by geometry; this absorbs rounding.
 ARM_ABOVE_FLANGE_TOL_MM = 2.0
 # Descent prediction: IK every this many mm down, each seeded with the previous step. If any joint

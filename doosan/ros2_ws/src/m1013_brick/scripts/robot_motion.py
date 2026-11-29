@@ -28,7 +28,8 @@ from dsr_msgs2.srv import (CheckMotion, ConfigCreateTool, ConfigDeleteTool, GetC
                            GetLastAlarm, GetRobotMode, GetRobotState, GetToolForce, MoveLine, MoveStop, SetCurrentTool,
                            SetRobotMode)
 
-from robot_config import (ACCELERATION_SCALING, ARM_ABOVE_FLANGE_TOL_MM, ARRIVAL_TOL_DEG, DESCENT_CHECK_STEP_MM,
+from robot_config import (ACCELERATION_SCALING, ARM_ABOVE_FLANGE_TOL_MM, ARRIVAL_TOL_DEG, CHECK_END_POSTURE,
+                          DESCENT_CHECK_STEP_MM,
                           DESCENT_MAX_JOINT_STEP_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
                           DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
                           GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_HEIGHT_TOL_MM, PATH_MAX_Z_MM,
@@ -580,6 +581,24 @@ class Robot:
             self.log.info(f'Arm posture {where} OK ({heights} mm).')
         return True
 
+    def _end_posture_ok(self, trajectory):
+        """Last planned waypoint: True if joints 3, 4 and 5 are not below joint 6 (within
+        ARM_ABOVE_FLANGE_TOL_MM), False if one is (reject the plan), None if the check itself fails."""
+        jt = trajectory.joint_trajectory
+        if not jt.points:
+            self.log.error('MoveIt returned an empty trajectory.')
+            return None
+        zs = self._joint_heights_mm(jt.joint_names, jt.points[-1].positions)
+        if zs is None or not all(math.isfinite(z) for z in zs):
+            return None
+        heights = ', '.join(f'joint {i} z = {z:.0f}' for i, z in zip((3, 4, 5, 6), zs))
+        low = [f'joint {i}' for i, z in zip((3, 4, 5), zs[:-1]) if z < zs[-1] - ARM_ABOVE_FLANGE_TOL_MM]
+        if low:
+            self.log.warning(f'Plan ends with {" and ".join(low)} below joint 6 ({heights} mm); '
+                             'rejecting this plan.')
+            return False
+        return True
+
     def _ik_below(self, joint_names, seed, flange_m, orientation, down_mm):
         """Joint positions with the flange down_mm below flange_m (same orientation), IK seeded with `seed`
         so it stays on the same arm configuration. None if unreachable."""
@@ -646,7 +665,8 @@ class Robot:
 
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
                 velocity_scaling=VELOCITY_SCALING, label='target', flange_target=False, level_ref=None,
-                check_posture=False, descent_mm=0.0, max_z_mm=PATH_MAX_Z_MM):
+                check_posture=False, descent_mm=0.0, max_z_mm=PATH_MAX_Z_MM,
+                check_end_posture=CHECK_END_POSTURE):
         """MoveIt: move the cup (or flange if flange_target) to [x, y, z] with the tool looking `direction`
         ('+x', '-x', '+y', '-y' or 'down'), turned roll_deg about its own axis (joint 6),
         without the robot hitting itself or the tool box. Returns True when arrived.
@@ -656,7 +676,9 @@ class Robot:
         check_posture: plan first and only move if joints 3, 4 and 5 are not below the flange at the
         goal and at every DESCENT_CHECK_STEP_MM of the straight descent that follows (predicted with IK).
         max_z_mm: absolute flange ceiling (default PATH_MAX_Z_MM; None disables); a plan with any waypoint
-        above it is rejected and replanned, up to PATH_PLANNING_ATTEMPTS times."""
+        above it is rejected and replanned, up to PATH_PLANNING_ATTEMPTS times.
+        check_end_posture: a plan whose last waypoint has joint 3, 4 or 5 below joint 6 is rejected and
+        replanned the same way (default CHECK_END_POSTURE)."""
         if direction not in TOOL_DIRECTIONS:
             raise ValueError(f'direction must be one of {list(TOOL_DIRECTIONS)}, not {direction!r}')
         orientation = _qmul(TOOL_DIRECTIONS[direction], _qz(roll_deg))
@@ -714,7 +736,9 @@ class Robot:
         req.allowed_planning_time = PLANNING_TIME_S
         req.max_velocity_scaling_factor = velocity_scaling
         req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        goal.planning_options.plan_only = level_ref is not None or check_posture or max_z_mm is not None
+        goal.planning_options.plan_only = (level_ref is not None or check_posture or max_z_mm is not None
+                                           or check_end_posture)
+        replan = max_z_mm is not None or check_end_posture
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
@@ -722,7 +746,7 @@ class Robot:
         target_name = 'flange' if flange_target else 'cup'
         self.log.info(f'Moving to {label}: {target_name} at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
                       f'roll {roll_deg:+.0f} deg' + (', tool kept level (only turns about Z)' if level_ref else ''))
-        attempts = PATH_PLANNING_ATTEMPTS if max_z_mm is not None else 1
+        attempts = PATH_PLANNING_ATTEMPTS if replan else 1
         # Soft tilt preference (no hard limit): absolute tilt of every waypoint from the level target
         # orientation, ignoring turns about global Z. Tilt already present at the start is not excused.
         prefer_level = max_z_mm is not None and level_ref is None
@@ -744,13 +768,19 @@ class Robot:
             if code != MoveItErrorCodes.SUCCESS:
                 self.log.error(f'MoveIt failed: {_error_name(code)}. '
                                'See the terminal running MoveIt (move_group) for details.')
-                if max_z_mm is not None and code == MoveItErrorCodes.PLANNING_FAILED:
+                if replan and code == MoveItErrorCodes.PLANNING_FAILED:
                     continue
                 return False
             if not goal.planning_options.plan_only:
                 chosen = True   # MoveIt already executed the move
                 break
             traj = result.result.planned_trajectory
+            if check_end_posture:
+                end_ok = self._end_posture_ok(traj)
+                if end_ok is None:
+                    return False
+                if not end_ok:
+                    continue
             if prefer_level:
                 scan = self._scan_path(traj, orientation)
                 if scan is None:
