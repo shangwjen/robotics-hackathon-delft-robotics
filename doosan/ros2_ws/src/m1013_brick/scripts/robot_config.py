@@ -27,6 +27,21 @@ ARRIVAL_TOL_DEG = 2.0
 PATH_TILT_TOL_DEG = 15.0
 CONSTRAINED_PLANNING_TIME_S = 20.0    # planning with a path constraint needs more time
 
+# --- Best of several plans ---  # [Added by Claude, 2026-11-29]
+# Every MoveIt move plans up to CANDIDATE_PLANS paths (one straight Pilz LIN line + OMPL plans), scores
+# them and runs the best one. Score = peak flange height (mm) * PLAN_HEIGHT_WEIGHT
+#                                    + worst tool tilt along the path (deg) * PLAN_TILT_WEIGHT  (lower = better)
+# With the weights below, 1 deg of tilt counts as much as 10 mm of extra height.
+CANDIDATE_PLANS = 20
+PLAN_HEIGHT_WEIGHT = 1.0
+PLAN_TILT_WEIGHT = 10.0
+PLAN_BUDGET_S = 60.0                  # stop collecting plans after this long (keeps what it has)
+PLAN_SCORE_SAMPLES = 20               # waypoints per plan used for the score (the chosen plan is checked fully)
+# No plan at all: wait, then plan again, this many rounds before giving up.
+PLAN_ROUNDS = 3
+PLAN_RETRY_WAIT_S = 2.0
+# [End of Claude addition]
+
 # --- Slow descent until contact (touch_down) ---
 M1013_MAX_TCP_SPEED_MM_S = 1000.0
 DESCENT_SPEED_MM_S = VELOCITY_SCALING / 4 * M1013_MAX_TCP_SPEED_MM_S   # ~17 mm/s

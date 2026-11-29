@@ -28,7 +28,9 @@ from dsr_msgs2.srv import (CheckMotion, ConfigCreateTool, ConfigDeleteTool, GetC
                            GetLastAlarm, GetRobotState, GetToolForce, MoveLine, MoveStop, SetCurrentTool)
 
 from robot_config import (ACCELERATION_SCALING, ARRIVAL_TOL_DEG, ARRIVAL_TOL_MM, BRICK_COG_MM, BRICK_WEIGHT_KG,
-                          CONSTRAINED_PLANNING_TIME_S, DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
+                          # CANDIDATE_PLANS and PLAN_* imports: [Added by Claude, 2026-11-29]
+                          CANDIDATE_PLANS, CONSTRAINED_PLANNING_TIME_S, PLAN_BUDGET_S, PLAN_HEIGHT_WEIGHT,
+                          PLAN_RETRY_WAIT_S, PLAN_ROUNDS, PLAN_SCORE_SAMPLES, PLAN_TILT_WEIGHT, DESCENT_ACC_MM_S2, DESCENT_SPEED_MM_S, FORCE_LIMIT_N,
                           GRIPPER_COG_MM, GRIPPER_WEIGHT_KG, NS, PATH_TILT_TOL_DEG,
                           PLANNING_TIME_S, SIM_BRICK_TOP_MM, SIM_BRICK_X_MM, SIM_BRICK_Y_MM, TOOL_BOX_MM,
                           TOOL_LENGTH_MM, TOOL_NAME_EMPTY, TOOL_NAME_WITH_BRICK, TOOL_ROLL_DEG, VACUUM_DELAY_S,
@@ -427,6 +429,117 @@ class Robot:
             return False
         return True
 
+    # ---------- best of several plans ----------  # [Added by Claude, 2026-11-29]
+    # _plan_once, _score_plan, _best_plan: plan up to CANDIDATE_PLANS paths, score by height and tilt, replan.
+
+    def _plan_once(self, flange_m, orientation, level_ref, velocity_scaling, pilz_lin=False):
+        """Ask MoveIt for one plan (plan only, nothing moves). Returns (trajectory, None) or (None, reason).
+        pilz_lin: a straight Pilz LIN line (orientation turned smoothly from start to goal, no sampling);
+        otherwise OMPL, with the tilt path constraint when level_ref is given."""
+        goal = MoveGroup.Goal()
+        req = goal.request
+        req.group_name = GROUP
+        req.start_state.is_diff = True               # start from wherever the robot is now
+        req.goal_constraints = [_goal_constraints(flange_m, orientation)]
+        if pilz_lin:
+            req.pipeline_id = 'pilz_industrial_motion_planner'
+            req.planner_id = 'LIN'
+            req.allowed_planning_time = PLANNING_TIME_S
+        else:
+            if level_ref is not None:
+                req.path_constraints = Constraints(orientation_constraints=[_level_constraint(level_ref)])
+            req.num_planning_attempts = 1            # one plan per request: we compare them ourselves
+            req.allowed_planning_time = PLANNING_TIME_S if level_ref is None else CONSTRAINED_PLANNING_TIME_S
+        req.max_velocity_scaling_factor = velocity_scaling
+        req.max_acceleration_scaling_factor = ACCELERATION_SCALING
+        goal.planning_options.plan_only = True
+        goal.planning_options.planning_scene_diff.is_diff = True
+        goal.planning_options.planning_scene_diff.robot_state.is_diff = True
+
+        handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
+        if handle is None or not handle.accepted:
+            return None, 'MoveIt did not accept the goal'
+        result = self._wait(handle.get_result_async(), MOTION_TIMEOUT_S)
+        if result is None:
+            self._wait(handle.cancel_goal_async(), 5.0)
+            return None, f'no result after {MOTION_TIMEOUT_S:.0f} s'
+        code = result.result.error_code.val
+        if code != MoveItErrorCodes.SUCCESS:
+            return None, str(_error_name(code))
+        traj = result.result.planned_trajectory
+        if not traj.joint_trajectory.points:
+            return None, 'empty trajectory'
+        return traj, None
+
+    def _score_plan(self, trajectory, tilt_ref):
+        """(score, peak flange height mm, worst tilt deg) of a plan from forward kinematics of up to
+        PLAN_SCORE_SAMPLES evenly spread waypoints; lower score = better. None if FK fails."""
+        jt = trajectory.joint_trajectory
+        n = len(jt.points)
+        k = max(2, min(n, PLAN_SCORE_SAMPLES))
+        r_ref = _rot_q(tilt_ref)
+        peak, worst = -math.inf, 0.0
+        for i in sorted({round(j * (n - 1) / (k - 1)) for j in range(k)}):
+            req = GetPositionFK.Request(fk_link_names=[FLANGE_LINK])
+            req.header.frame_id = BASE_FRAME
+            req.robot_state.joint_state.name = list(jt.joint_names)
+            req.robot_state.joint_state.position = list(jt.points[i].positions)
+            res = self._call(self._fk, req, timeout=5.0)
+            if res is None or res.error_code.val != MoveItErrorCodes.SUCCESS or not res.pose_stamped:
+                return None
+            p = res.pose_stamped[0].pose
+            peak = max(peak, p.position.z * 1000.0)
+            worst = max(worst, _tilt_deg(r_ref, _rot_q((p.orientation.x, p.orientation.y,
+                                                         p.orientation.z, p.orientation.w))))
+        return peak * PLAN_HEIGHT_WEIGHT + worst * PLAN_TILT_WEIGHT, peak, worst
+
+    def _best_plan(self, flange_m, orientation, level_ref, velocity_scaling):
+        """Plan up to CANDIDATE_PLANS paths (first a Pilz LIN line, then OMPL), score each by peak height
+        and worst tilt, and return the best one that passes the checks. If no plan works, wait
+        PLAN_RETRY_WAIT_S and plan again, PLAN_ROUNDS times. None if nothing usable was found."""
+        if not self._fk.wait_for_service(timeout_sec=5.0):
+            self.log.error(f'{NS}/compute_fk not available; cannot score plans. Not moving.')
+            return None
+        tilt_ref = level_ref if level_ref is not None else orientation
+        for rnd in range(1, PLAN_ROUNDS + 1):
+            plans, errors, started = [], {}, time.time()
+            for i in range(CANDIDATE_PLANS):
+                if time.time() - started > PLAN_BUDGET_S:
+                    self.log.warning(f'Planning budget of {PLAN_BUDGET_S:g} s used after {i} tries.')
+                    break
+                name = 'LIN' if i == 0 else f'OMPL {i}'
+                traj, err = self._plan_once(flange_m, orientation, level_ref, velocity_scaling, pilz_lin=(i == 0))
+                if traj is None:
+                    errors[err] = errors.get(err, 0) + 1
+                    continue
+                score = self._score_plan(traj, tilt_ref)
+                if score is None:
+                    errors['FK failed'] = errors.get('FK failed', 0) + 1
+                    continue
+                if level_ref is not None and score[2] > PATH_TILT_TOL_DEG:
+                    errors['too much tilt'] = errors.get('too much tilt', 0) + 1
+                    continue
+                plans.append((score, name, traj))
+            plans.sort(key=lambda p: p[0][0])
+            failed = ', '.join(f'{v}x {k}' for k, v in errors.items()) or 'none'
+            self.log.info(f'Round {rnd}: {len(plans)} usable plans of {CANDIDATE_PLANS} (failed: {failed}).')
+            for (score, peak, tilt), name, traj in plans:
+                # The score used samples; the chosen plan must also pass the full waypoint check.
+                if level_ref is not None and not self._path_stays_level(traj, level_ref):
+                    continue
+                self.log.info(f'Best plan: {name}, peak flange height {peak:.0f} mm, worst tilt {tilt:.1f} deg, '
+                              f'{len(traj.joint_trajectory.points)} waypoints (score {score:.0f}).')
+                return traj
+            if rnd < PLAN_ROUNDS:
+                self.log.warning(f'No usable plan; waiting {PLAN_RETRY_WAIT_S:g} s and planning again.')
+                time.sleep(PLAN_RETRY_WAIT_S)
+                if not self.robot_ok('before replanning'):
+                    return None
+        self.log.error(f'No usable plan after {PLAN_ROUNDS} rounds. See the move_group terminal for details '
+                       '(START_STATE_IN_COLLISION: the robot or tool box touches something now).')
+        return None
+    # [End of Claude addition]
+
     # ---------- the motions ----------
 
     def move_to(self, cup_mm, direction='-x', roll_deg=TOOL_ROLL_DEG,
@@ -480,44 +593,14 @@ class Robot:
             self._attach_tool_box()
             self._tool_attached = True
 
-        goal = MoveGroup.Goal()
-        req = goal.request
-        req.group_name = GROUP
-        req.start_state.is_diff = True               # start from wherever the robot is now
-        req.goal_constraints = [_goal_constraints(flange_m, orientation)]
-        if level_ref is not None:
-            req.path_constraints = Constraints(orientation_constraints=[_level_constraint(level_ref)])
-        req.num_planning_attempts = 5
-        req.allowed_planning_time = PLANNING_TIME_S if level_ref is None else CONSTRAINED_PLANNING_TIME_S
-        req.max_velocity_scaling_factor = velocity_scaling
-        req.max_acceleration_scaling_factor = ACCELERATION_SCALING
-        # Level moves: plan only, check every waypoint, then execute. Otherwise plan and execute at once.
-        goal.planning_options.plan_only = level_ref is not None
-        goal.planning_options.planning_scene_diff.is_diff = True
-        goal.planning_options.planning_scene_diff.robot_state.is_diff = True
-
         x, y, z = cup_mm
         target_name = 'flange' if flange_target else 'cup'
         self.log.info(f'Moving to {label}: {target_name} at ({x:.0f}, {y:.0f}, {z:.0f}) mm, tool looking {direction}, '
                       f'roll {roll_deg:+.0f} deg' + (', tool kept level (only turns about Z)' if level_ref else ''))
-        handle = self._wait(self._move.send_goal_async(goal), ACCEPT_TIMEOUT_S)
-        if handle is None or not handle.accepted:
-            self.log.error('MoveIt did not accept the goal. Restart MoveIt: ros2 launch m1013_brick moveit.launch.py')
+        # [Added by Claude, 2026-11-29]: best of several plans instead of one plan-and-execute
+        traj = self._best_plan(flange_m, orientation, level_ref, velocity_scaling)
+        if traj is None or not self._execute_trajectory(traj):
             return False
-        result = self._wait(handle.get_result_async(), MOTION_TIMEOUT_S)
-        if result is None:
-            self.log.error(f'No result after {MOTION_TIMEOUT_S:.0f} s, cancelling the motion.')
-            self._wait(handle.cancel_goal_async(), 5.0)
-            return False
-        code = result.result.error_code.val
-        if code != MoveItErrorCodes.SUCCESS:
-            self.log.error(f'MoveIt failed: {_error_name(code)}. '
-                           'See the terminal running MoveIt (move_group) for details.')
-            return False
-        if level_ref is not None:
-            traj = result.result.planned_trajectory
-            if not self._path_stays_level(traj, level_ref) or not self._execute_trajectory(traj):
-                return False
         if not self.wait_until_still():
             self.log.error('The robot did not come to rest after the MoveIt move')
             return False

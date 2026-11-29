@@ -146,3 +146,59 @@ def test_payload_with_brick_adds_brick_weight(robot):
     assert [(t.name, t.weight) for t in created] == [('brick_gripper', 2.0), ('brick_gripper_brick', 7.0)]
     assert created[1].cog == pytest.approx([0.0, 0.0, 150.0])
     assert robot._call.call_args_list[-2].args[1].name == 'brick_gripper_brick'
+
+
+# ---------- best of several plans ----------  # [Added by Claude, 2026-11-29]
+
+def _fk_pose(z_m, q):
+    o = SimpleNamespace(x=q[0], y=q[1], z=q[2], w=q[3])
+    pose = SimpleNamespace(position=SimpleNamespace(z=z_m), orientation=o)
+    return SimpleNamespace(error_code=SimpleNamespace(val=MoveItErrorCodes.SUCCESS),
+                           pose_stamped=[SimpleNamespace(pose=pose)])
+
+
+def test_plan_score_uses_peak_height_and_worst_tilt(robot):
+    robot._call = Mock(side_effect=[_fk_pose(0.4, REF), _fk_pose(0.7, motion._qmul(_rot_axis((1, 0, 0), 5.0), REF)),
+                                    _fk_pose(0.5, REF)])
+    score, peak, tilt = robot._score_plan(_trajectory(3), REF)
+    assert peak == pytest.approx(700.0)
+    assert tilt == pytest.approx(5.0)
+    assert score == pytest.approx(700.0 * motion.PLAN_HEIGHT_WEIGHT + 5.0 * motion.PLAN_TILT_WEIGHT)
+
+
+def _plan_robot(robot, results, scores):
+    robot._fk = Mock()
+    robot._fk.wait_for_service.return_value = True
+    robot._plan_once = Mock(side_effect=results)
+    robot._score_plan = Mock(side_effect=scores)
+    robot._path_stays_level = Mock(return_value=True)
+
+
+def test_best_plan_picks_lowest_score_and_skips_failures(robot):
+    a, b, c = _trajectory(2), _trajectory(3), _trajectory(4)
+    results = [(None, 'PLANNING_FAILED'), (a, None), (b, None), (c, None)]
+    with patch.multiple(motion, CANDIDATE_PLANS=4, PLAN_ROUNDS=1):
+        _plan_robot(robot, results, [(900.0, 800.0, 10.0), (500.0, 450.0, 5.0), (700.0, 600.0, 10.0)])
+        assert robot._best_plan([0.5, 0, 0.4], REF, None, 0.05) is b
+    assert robot._plan_once.call_args_list[0].kwargs['pilz_lin'] is True     # the straight LIN line goes first
+    assert all(not c.kwargs['pilz_lin'] for c in robot._plan_once.call_args_list[1:])
+
+
+def test_level_move_drops_plans_that_tilt_too_much(robot):
+    a, b = _trajectory(2), _trajectory(3)
+    too_tilted = motion.PATH_TILT_TOL_DEG + 1.0
+    with patch.multiple(motion, CANDIDATE_PLANS=2, PLAN_ROUNDS=1):
+        _plan_robot(robot, [(a, None), (b, None)], [(100.0, 100.0, too_tilted), (900.0, 800.0, 1.0)])
+        assert robot._best_plan([0.5, 0, 0.4], REF, REF, 0.05) is b
+
+
+def test_no_plan_waits_and_replans(robot):
+    a = _trajectory(2)
+    with patch.multiple(motion, CANDIDATE_PLANS=2, PLAN_ROUNDS=3, PLAN_RETRY_WAIT_S=0.0):
+        _plan_robot(robot, [(None, 'TIMED_OUT')] * 4 + [(a, None), (None, 'TIMED_OUT')], [(1.0, 1.0, 0.0)])
+        assert robot._best_plan([0.5, 0, 0.4], REF, None, 0.05) is a
+        assert robot.robot_ok.call_count == 2                                  # checked before each replan
+
+    with patch.multiple(motion, CANDIDATE_PLANS=2, PLAN_ROUNDS=2, PLAN_RETRY_WAIT_S=0.0):
+        _plan_robot(robot, [(None, 'TIMED_OUT')] * 4, [])
+        assert robot._best_plan([0.5, 0, 0.4], REF, None, 0.05) is None
