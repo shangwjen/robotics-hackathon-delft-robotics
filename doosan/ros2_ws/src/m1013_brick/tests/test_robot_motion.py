@@ -129,6 +129,152 @@ def test_pattern_continues_after_no_contact(robot):
                for c in robot.touch_down.call_args_list)
 
 
+def test_pattern_skips_optional_motion_checks(robot):
+    robot.touch_down = Mock(return_value=True)
+    robot.pose = Mock(return_value=[0] * 6)
+    robot.sync_payload = Mock(return_value=True)
+    context = Mock(__enter__=Mock(return_value=robot), __exit__=Mock(return_value=False))
+    with patch.object(pattern, 'Robot', return_value=context):
+        assert pattern.main() == 0
+    assert all(not c.kwargs['keep_level'] and not c.kwargs['check_posture'] and c.kwargs['lift_back']
+               for c in robot.touch_down.call_args_list)
+    assert all(c.kwargs['max_z_mm'] == 900.0 for c in robot.touch_down.call_args_list)
+    robot.sync_payload.assert_called_once()
+
+
+def test_unrestricted_move_skips_optional_path_checks(robot):
+    robot._move = Mock()
+    robot._move.wait_for_server.return_value = True
+    robot._tool_attached = True
+    robot.pose = Mock(return_value=[0.0, 0.0, 400.0, 0.0, -90.0, 90.0])
+    robot._joints_outside_moveit_limits = Mock(return_value=[])
+    result = SimpleNamespace(result=SimpleNamespace(error_code=SimpleNamespace(val=MoveItErrorCodes.SUCCESS)))
+    robot._wait = Mock(side_effect=[SimpleNamespace(accepted=True, get_result_async=Mock()), result])
+    robot._path_stays_level = Mock()
+    robot._posture_ok = Mock()
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=None)
+    goal = robot._move.send_goal_async.call_args.args[0]
+    assert goal.request.pipeline_id == 'ompl'
+    assert not goal.request.path_constraints.orientation_constraints
+    assert not goal.planning_options.plan_only
+    robot._path_stays_level.assert_not_called()
+    robot._posture_ok.assert_not_called()
+    robot.robot_ok.assert_any_call('after the move')
+
+
+def _height_limited_move(robot, codes):
+    robot._move = Mock()
+    robot._move.wait_for_server.return_value = True
+    robot._tool_attached = True
+    robot.pose = Mock(return_value=[0.0, 0.0, 400.0, 0.0, -90.0, 90.0])
+    robot._joints_outside_moveit_limits = Mock(return_value=[])
+    trajectories = [_trajectory(1) for _ in codes]
+    replies = []
+    for code, trajectory in zip(codes, trajectories):
+        replies.extend([SimpleNamespace(accepted=True, get_result_async=Mock()),
+                        SimpleNamespace(result=SimpleNamespace(
+                            error_code=SimpleNamespace(val=code), planned_trajectory=trajectory))])
+    robot._wait = Mock(side_effect=replies)
+    robot._execute_trajectory = Mock(return_value=True)
+    robot._fk = Mock()
+    robot._fk.wait_for_service.return_value = True
+    return trajectories
+
+
+def test_height_rejection_replans_then_executes_only_the_acceptable_path(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    robot._call = Mock(side_effect=[_fk_reply(REF, z_m=0.901), _fk_reply(REF, z_m=0.9)])
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    assert robot._move.send_goal_async.call_count == 2
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+    for call in robot._move.send_goal_async.call_args_list:
+        assert call.args[0].planning_options.plan_only
+        assert not call.args[0].request.path_constraints.orientation_constraints
+
+
+def _tilted(deg):
+    return motion._qmul(_rot_axis((0, 1, 0), deg), REF)
+
+
+def test_tilted_plan_is_replaced_by_a_flatter_one(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    robot._call = Mock(side_effect=[_fk_reply(_tilted(40.0)), _fk_reply(_tilted(2.0))])
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_flattest_plan_under_the_ceiling_is_used_when_none_is_level(robot):
+    tilts = [40.0, 15.0, 30.0]
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * len(tilts))
+    robot._call = Mock(side_effect=[_fk_reply(_tilted(t)) for t in tilts])
+    with patch.object(motion, 'PATH_PLANNING_ATTEMPTS', len(tilts)):
+        assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_tilt_preference_measures_absolute_tilt_even_from_a_tilted_start(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    robot._call = Mock(side_effect=[_fk_reply(_tilted(35.0)), _fk_reply(_tilted(5.0))])
+    with patch.object(motion, '_rot_zyz', return_value=motion._rot_q(_tilted(30.0))), \
+            patch.object(motion, 'PATH_PLANNING_ATTEMPTS', 2):
+        assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    assert robot._move.send_goal_async.call_count == 2
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_equal_max_tilt_prefers_the_plan_that_is_flatter_on_average(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 2)
+    for t in trajectories:
+        t.joint_trajectory.points = [JointTrajectoryPoint(positions=[0.0] * 6) for _ in range(2)]
+    robot._call = Mock(side_effect=[_fk_reply(_tilted(30.0)), _fk_reply(_tilted(25.0)),
+                                    _fk_reply(_tilted(30.0)), _fk_reply(_tilted(2.0))])
+    with patch.object(motion, 'PATH_PLANNING_ATTEMPTS', 2):
+        assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_height_rejection_stops_after_twenty_plans_without_execution(robot):
+    _height_limited_move(robot, [MoveItErrorCodes.SUCCESS] * 20)
+    robot._call = Mock(return_value=_fk_reply(REF, z_m=0.901))
+    assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    assert robot._move.send_goal_async.call_count == 20
+    robot._execute_trajectory.assert_not_called()
+
+
+def test_height_validation_failure_aborts_without_retrying_or_executing(robot):
+    _height_limited_move(robot, [MoveItErrorCodes.SUCCESS])
+    robot._call = Mock(return_value=None)
+    assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    robot._move.send_goal_async.assert_called_once()
+    robot._execute_trajectory.assert_not_called()
+
+
+def test_planning_failure_retries_before_height_validation(robot):
+    trajectories = _height_limited_move(robot, [MoveItErrorCodes.PLANNING_FAILED, MoveItErrorCodes.SUCCESS])
+    robot._call = Mock(return_value=_fk_reply(REF, z_m=0.8))
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    assert robot._move.send_goal_async.call_count == 2
+    robot._execute_trajectory.assert_called_once_with(trajectories[1])
+
+
+def test_ceiling_applies_by_default_to_every_caller(robot):
+    _height_limited_move(robot, [MoveItErrorCodes.SUCCESS])
+    robot._call = Mock(return_value=_fk_reply(REF, z_m=(motion.PATH_MAX_Z_MM + 1.0) / 1000.0))
+    with patch.object(motion, 'PATH_PLANNING_ATTEMPTS', 1):
+        assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True)
+    robot._execute_trajectory.assert_not_called()
+    robot.move_to = Mock(return_value=False)
+    robot.touch_down([0, 0, 400], '-x', 50.0)
+    assert robot.move_to.call_args.kwargs['max_z_mm'] == motion.PATH_MAX_Z_MM
+
+
+def test_target_above_ceiling_is_rejected_before_planning(robot):
+    _height_limited_move(robot, [])
+    assert not robot.move_to([0, 0, 901], '-x', 90.0, flange_target=True, max_z_mm=900.0)
+    robot._move.send_goal_async.assert_not_called()
+    robot._execute_trajectory.assert_not_called()
+
+
 def test_payload_untouched_when_gripper_values_missing(robot):
     with patch.object(motion, 'GRIPPER_WEIGHT_KG', None):
         assert robot.set_payload(True)
@@ -202,15 +348,23 @@ def test_tool_weight_is_set_once_and_never_switched_again(robot):
 def test_planned_path_that_lifts_the_brick_is_refused(robot):
     robot._fk = Mock()
     robot._fk.wait_for_service.return_value = True
-    limits = (400.0 - motion.PATH_HEIGHT_TOL_MM, 400.0 + motion.PATH_HEIGHT_TOL_MM)
-    level, high = _fk_reply(REF), _fk_reply(REF, z_m=0.6)
+    limits = (400.0 - motion.PATH_HEIGHT_TOL_MM, motion.PATH_MAX_Z_MM)
+    level, high = _fk_reply(REF), _fk_reply(REF, z_m=(motion.PATH_MAX_Z_MM + 1.0) / 1000.0)
     robot._call = Mock(side_effect=[level, level])
     assert robot._path_stays_level(_trajectory(2), REF, limits)
     robot._call = Mock(side_effect=[level, high, level])
     assert not robot._path_stays_level(_trajectory(3), REF, limits)
 
 
-def test_carrying_move_uses_straight_line_planner(robot):
+@pytest.mark.parametrize('z_mm, allowed', [(600.0, True), (700.0, True), (700.1, False), (379.0, False)])
+def test_carrying_path_absolute_height_limit(robot, z_mm, allowed):
+    robot._fk = Mock()
+    robot._fk.wait_for_service.return_value = True
+    robot._call = Mock(return_value=_fk_reply(REF, z_m=z_mm / 1000.0))
+    assert robot._path_stays_level(_trajectory(1), REF, (380.0, 700.0)) is allowed
+
+
+def test_carrying_move_plans_with_ompl_without_tilt_constraints(robot):
     robot._move = Mock()
     robot._move.wait_for_server.return_value = True
     robot._tool_attached = True
@@ -219,9 +373,35 @@ def test_carrying_move_uses_straight_line_planner(robot):
     robot._wait = Mock(return_value=None)   # stop right after sending the goal
     assert not robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True,
                              level_ref=motion._qmul(motion.TOOL_DIRECTIONS['-x'], motion._qz(90.0)))
-    req = robot._move.send_goal_async.call_args.args[0].request
-    assert (req.pipeline_id, req.planner_id) == ('pilz_industrial_motion_planner', 'LIN')
+    goal = robot._move.send_goal_async.call_args.args[0]
+    req = goal.request
+    assert req.pipeline_id == 'ompl'
+    assert req.planner_id == ''
+    assert goal.planning_options.plan_only
     assert not req.path_constraints.orientation_constraints
+
+
+@pytest.mark.parametrize('path_ok', [True, False])
+def test_carrying_move_checks_path_before_execution(robot, path_ok):
+    robot._move = Mock()
+    robot._move.wait_for_server.return_value = True
+    robot._tool_attached = True
+    robot.pose = Mock(return_value=[0.0, 0.0, 400.0, 0.0, -90.0, 90.0])
+    robot._joints_outside_moveit_limits = Mock(return_value=[])
+    trajectory = _trajectory(2)
+    result = SimpleNamespace(result=SimpleNamespace(
+        error_code=SimpleNamespace(val=MoveItErrorCodes.SUCCESS), planned_trajectory=trajectory))
+    robot._wait = Mock(side_effect=[SimpleNamespace(accepted=True, get_result_async=Mock()), result])
+    robot._path_stays_level = Mock(return_value=path_ok)
+    robot._execute_trajectory = Mock(return_value=True)
+
+    assert robot.move_to([0, 0, 400], '-x', 90.0, flange_target=True, level_ref=REF, max_z_mm=None) is path_ok
+    robot._path_stays_level.assert_called_once_with(
+        trajectory, REF, (400.0 - motion.PATH_HEIGHT_TOL_MM, motion.PATH_MAX_Z_MM))
+    if path_ok:
+        robot._execute_trajectory.assert_called_once_with(trajectory)
+    else:
+        robot._execute_trajectory.assert_not_called()
 
 
 def _heights_reply(*z_mm):
@@ -297,7 +477,7 @@ def test_bad_posture_means_the_planned_move_is_never_executed(robot):
     robot._wait = Mock(side_effect=[SimpleNamespace(accepted=True, get_result_async=Mock()), planned])
     robot._posture_ok = Mock(return_value=False)
     robot._execute_trajectory = Mock(return_value=True)
-    assert not robot.move_to([0, 0, 400], flange_target=True, check_posture=True, descent_mm=350.0)
+    assert not robot.move_to([0, 0, 400], flange_target=True, check_posture=True, descent_mm=350.0, max_z_mm=None)
     assert robot._move.send_goal_async.call_args.args[0].planning_options.plan_only
     robot._posture_ok.assert_called_once()
     assert robot._posture_ok.call_args.args[3] == 350.0

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Brick pattern: for every point, move above it, slowly down until contact (at most the max descent),
 then straight back up the same distance before moving on to the next point.
-Every point is reached in its own tool orientation. With KEEP_TOOL_LEVEL the moves after the first are
-straight lines (MoveIt Pilz LIN): the tool only turns about the global Z axis (rz) and the height only
-changes between start and goal; every planned waypoint is checked before moving (robot_config.py).
+Every point is reached in its own tool orientation. Travel uses OMPL with a maximum flange height
+check and replans rejected paths. Tilt and arm-posture checks are disabled.
 Edit the SETTINGS below; everything else is in robot_config.py and robot_motion.py.
 
     ros2 run m1013_brick brick_pattern.py
@@ -14,7 +13,7 @@ Needs the robot driver and MoveIt running:
 """
 import sys
 
-from robot_config import CHECK_ARM_ABOVE_FLANGE, TOOL_ROLL_DEG
+from robot_config import CHECK_ARM_ABOVE_FLANGE, PATH_MAX_Z_MM, TOOL_ROLL_DEG
 from robot_motion import TOOL_DIRECTIONS, Robot, _qmul, _qz, turns_only_about_z
 
 # ======================= SETTINGS =======================
@@ -27,11 +26,11 @@ PATTERN = [
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
     ([-685.0, 0.0, 400.0], DIRECTION, MAX_DESCENT_MM),
     ([38.0, -510.0, 400.0], DIRECTION, MAX_DESCENT_MM),
-    ([-585.0, -210.0, 400.0], '+y', MAX_DESCENT_MM),
+    ([-685.0, -210.0, 400.0], '+y', MAX_DESCENT_MM),
     ([-685.0, -510.0, 400.0], DIRECTION, 0.0),             # last point: only move above, no descent
 ]
 REPEAT = 1                  # how many times to run the whole PATTERN
-KEEP_TOOL_LEVEL = True      # after the first point: straight-line travel, no tilt, no extra height
+KEEP_TOOL_LEVEL = False     # True: check planned travel waypoints for tilt and height before execution
 STOP_IF_NO_CONTACT = False  # True: stop the pattern when a descent touches nothing (after lifting back up)
 # ========================================================
 
@@ -66,7 +65,7 @@ def main():
                 result = robot.touch_down(above_mm, direction, max_descent_mm,
                                           label=f'step {step}/{total}', flange_target=True,
                                           keep_level=KEEP_TOOL_LEVEL, lift_back=True,
-                                          check_posture=CHECK_ARM_ABOVE_FLANGE)
+                                          check_posture=CHECK_ARM_ABOVE_FLANGE, max_z_mm=PATH_MAX_Z_MM)
                 if result is None or (result is False and STOP_IF_NO_CONTACT):
                     robot.log.error(f'Step {step}/{total} failed; stopping the pattern.')
                     return 1
