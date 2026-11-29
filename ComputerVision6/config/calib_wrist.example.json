@@ -1,0 +1,10 @@
+{
+  "example": true,
+  "note": "EXAMPLE ONLY - same numbers as the simulated camera. Replace with a measured wrist calibration (cam2robot / calibrate_wrist.py output) before using real results.",
+  "mount": "eye_in_hand",
+  "method": "example",
+  "camera_frame": "O3R user frame (extrinsicHeadToUser = all zeros), X viewing direction, Y left, Z up",
+  "posx": [0.0, -75.0, 60.0, 0.0, -90.0, 0.0],
+  "residual_mm": null,
+  "n_samples": 0
+}
