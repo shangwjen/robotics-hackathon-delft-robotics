@@ -13,7 +13,9 @@ transition: slide-left
 mdc: true
 ---
 
-<div class="h-full flex flex-col justify-center no-mark">
+<img src="/images/team-photo.jpg" class="team-photo" alt="Team Delft Robotics with the M1013 at the CTRL Hackathon" />
+
+<div class="h-full flex flex-col justify-center no-mark" style="max-width:52%">
   <img src="/logos/delft-robotics-full.svg" class="w-[380px] -ml-3 mb-5" alt="Delft Robotics · Built to pick. Made to pave." />
   <div class="dr-tag mb-2">CTRL Construction Robotics Hackathon 2026 · Aachen</div>
   <div class="flex items-center gap-10 mt-8">
@@ -21,6 +23,8 @@ mdc: true
     <img src="/logos/tno.png" class="h-14 -ml-3" alt="TNO innovation for life" />
   </div>
 </div>
+
+
 
 ---
 
@@ -33,11 +37,6 @@ mdc: true
   <div><span class="n">04</span>The arm must stay safe while carrying it</div>
 </div>
 
-<style>
-.problem div { font-size: 1.45rem; font-weight: 600; padding: 26px 26px; border-radius: 8px; background: #183E87; color: #fff; }
-.problem div.alt { background: #4779CC; }
-.problem .n { display: block; font-size: 0.8rem; letter-spacing: 0.1em; opacity: 0.7; margin-bottom: 6px; }
-</style>
 
 <!--
 - Some bricks are already laid, some are off, some are in the way.
@@ -76,12 +75,6 @@ Assess → plan → target → go to pick → wrist align → pick & lift → tr
 </figure>
 </div>
 
-<style>
-.shots img { border-radius: 8px; border: 1px solid #d5dcea; }
-.shots figcaption { margin-top: 8px; font-size: 14px; font-weight: 600; color: #142C57; }
-.shots img { max-height: 360px; width: 100%; object-fit: contain; object-position: left top; }
-.shots .demo { font-size: 11px; font-weight: 600; color: #4779CC; border: 1px solid #4779CC; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
-</style>
 
 <!--
 Camera2DigitalTwin with the fixed O3R cameras over the 50 × 50 cm bed. Left: real depth capture (capture 24), three placed bricks linked to R01C02, R01C03, R01C04. Right: 3D dashboard in demo mode, 6 of 15 bricks laid.
@@ -104,9 +97,6 @@ Right: the guided operator UI shows depth-verified count and the next slot (R01C
 <TwinBed mode="plan" height="390px" />
 </div>
 
-<style>
-.side { font-size: 14px; color: #4f6182; } .side .big { font-size: 44px; font-weight: 700; color: #183E87; line-height: 1.1; font-family: "DIN Alternate", "Barlow", sans-serif; }
-</style>
 
 <!--
 Shared herringbone generator, 5 × 5 module crop from its interior: alternating L, 20 × 10 × 8 cm pavers, joint spacing kept.
@@ -124,11 +114,6 @@ Laying order: from the bed origin, by lower edge in Y, then left to right. Confi
   <div class="cap">Real layout check: 5 / 15 depth-verified, next up R01C01</div>
 </div>
 
-<style>
-.overview { display: flex; flex-direction: column; align-items: center; }
-.overview img { max-height: 350px; width: auto; object-fit: contain; border-radius: 8px; border: 1px solid #d5deee; box-shadow: 0 2px 10px rgba(20,44,87,.08); }
-.overview .cap { margin-top: 6px; font-size: 13px; color: #183E87; }
-</style>
 
 <!--
 Real capture from the fixed camera (capture 11): 5 of 15 slots depth-verified, next up R01C01 (square brick).
@@ -252,9 +237,6 @@ The fixed cameras capture and evaluate again; the slot turns green only when dep
   <span class="speed">4× speed</span>
 </div>
 
-<style>
-.speed { position: absolute; top: 10px; right: 12px; background: #183E87; color: #fff; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 4px; }
-</style>
 
 <!--
 Real hardware at the hackathon: Doosan M1013 with the suction tool, picking and placing pavers. Played at 4× speed (about 3 min 50 s of footage in 57 s).
@@ -302,14 +284,6 @@ Real hardware at the hackathon: Doosan M1013 with the suction tool, picking and 
 </div>
 </div>
 
-<style>
-.banner { background: #E8EEF8; border-left: 6px solid #183E87; border-radius: 6px; padding: 10px 16px; margin: -4px 0 16px; font-size: 16px; color: #142C57; }
-.status h3 { font-size: 15px; margin-bottom: 8px; }
-.status li { margin: 2px 0; line-height: 1.35; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-.dot { border-radius: 2px !important; width: 18px !important; height: 9px !important; }
-.dot.done { background: #183E87; } .dot.wip { background: #4779CC; } .dot.todo { background: #c9d3e3; }
-</style>
 
 ---
 layout: center

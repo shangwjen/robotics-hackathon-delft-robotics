@@ -27,3 +27,24 @@
 .slidev-layout a { color: var(--dr-navy); }
 .slidev-layout code { color: var(--dr-navy); background: var(--dr-pale); }
 .dr-tag { display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dr-blue); }
+
+/* slide-specific styles (kept global: scoped <style> in slides.md trips Slidev's import guard on some machines) */
+.team-photo { position: absolute; top: 0; right: 0; bottom: 0; width: 40%; height: 100%; object-fit: cover; object-position: 50% 35%; }
+.problem div { font-size: 1.45rem; font-weight: 600; padding: 26px 26px; border-radius: 8px; background: #183E87; color: #fff; }
+.problem div.alt { background: #4779CC; }
+.problem .n { display: block; font-size: 0.8rem; letter-spacing: 0.1em; opacity: 0.7; margin-bottom: 6px; }
+.shots img { border-radius: 8px; border: 1px solid #d5dcea; }
+.shots figcaption { margin-top: 8px; font-size: 14px; font-weight: 600; color: #142C57; }
+.shots img { max-height: 360px; width: 100%; object-fit: contain; object-position: left top; }
+.shots .demo { font-size: 11px; font-weight: 600; color: #4779CC; border: 1px solid #4779CC; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
+.side { font-size: 14px; color: #4f6182; } .side .big { font-size: 44px; font-weight: 700; color: #183E87; line-height: 1.1; font-family: "DIN Alternate", "Barlow", sans-serif; }
+.overview { display: flex; flex-direction: column; align-items: center; }
+.overview img { max-height: 350px; width: auto; object-fit: contain; border-radius: 8px; border: 1px solid #d5deee; box-shadow: 0 2px 10px rgba(20,44,87,.08); }
+.overview .cap { margin-top: 6px; font-size: 13px; color: #183E87; }
+.speed { position: absolute; top: 10px; right: 12px; background: #183E87; color: #fff; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 4px; }
+.banner { background: #E8EEF8; border-left: 6px solid #183E87; border-radius: 6px; padding: 10px 16px; margin: -4px 0 16px; font-size: 16px; color: #142C57; }
+.status h3 { font-size: 15px; margin-bottom: 8px; }
+.status li { margin: 2px 0; line-height: 1.35; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.dot { border-radius: 2px !important; width: 18px !important; height: 9px !important; }
+.dot.done { background: #183E87; } .dot.wip { background: #4779CC; } .dot.todo { background: #c9d3e3; }
